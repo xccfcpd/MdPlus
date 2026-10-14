@@ -28,6 +28,4 @@ npm test         # 运行测试
 
 ## 版权与许可
 
-Copyright (c) 2024-2026 TizuMark。保留所有权利。未经版权所有者许可，不得复制、修改或再分发本软件。
-
-本软件包含按各自开源许可证（MIT、BSD-3-Clause、Apache-2.0 等）分发的第三方组件，详见软件内「帮助 → 关于」。
+基础代码参考 [TizuMark](https://github.com/tizuio/TizuMark-Markdown-Editor)。<br>本软件包含按各自开源许可证（MIT、BSD-3-Clause、Apache-2.0 等）分发的第三方组件，详见软件内「帮助 → 关于」。
