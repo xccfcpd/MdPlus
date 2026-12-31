@@ -42,60 +42,91 @@
 
     // ---- 渲染 Worker：把纯 JS 的 unified/remark/rehype 管线挪到后台线程，主线程只做 DOM 后处理 ----
     // 仅在真实浏览器/WebView 启用（jsdom 单测环境不提供 Worker，自动回退主线程同步渲染）。
-    // 失败（脚本 404 / Worker 异常）时终止并永久回退同步渲染，不影响首屏可用性。
+    // 并发与过期控制（2026-12-31，解决「Worker FIFO 被病态文档占住导致后续渲染干等」）：
+    //   · 单飞行（single-flight）：任意时刻最多只有 1 条消息发给 Worker，绝不往 Worker 队列里积压；
+    //   · 新渲染取代未完成的旧渲染时：terminate 旧 Worker 并新建（重启开销仅几十毫秒），立即执行新任务；
+    //   · 被取代的旧 Promise 以 null 解决（调用方收到 null 或代际不符直接丢弃），绝不做同步回退重渲染。
+    // 永久性错误（Worker 脚本 404 / onerror / postMessage 异常）才置 _renderWorkerDisabled 永久回退同步渲染。
     _getRenderWorker() {
-      if (this._renderWorker !== undefined) return this._renderWorker;
-      this._renderWorker = null;
+      if (this._renderWorkerDisabled) return null;
+      if (this._renderWorker) return this._renderWorker;
+      if (this._renderWorkerUnavailable) return null;
+      return this._spawnRenderWorker();
+    }
+
+    _spawnRenderWorker() {
       try {
-        if (typeof Worker === 'undefined') return null;
+        if (typeof Worker === 'undefined') { this._renderWorkerUnavailable = true; return (this._renderWorker = null); }
         const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
-        if (/jsdom/i.test(ua)) return null;
+        if (/jsdom/i.test(ua)) { this._renderWorkerUnavailable = true; return (this._renderWorker = null); }
         const w = new Worker('workers/unified-render-worker.js');
-        this._renderWorkerPending = new Map();
-        this._renderWorkerSeq = 0;
+        if (typeof this._renderWorkerSeq !== 'number') this._renderWorkerSeq = 0;
+        if (!this._renderWorkerPending) this._renderWorkerPending = new Map();
         w.onmessage = (ev) => {
+          if (this._renderWorker !== w) return; // 已被取代/终止的旧 Worker 迟到的消息一律忽略
           const m = ev.data || {};
-          const p = this._renderWorkerPending && this._renderWorkerPending.get(m.id);
-          if (!p) return;
+          const inflight = this._renderWorkerInFlight;
+          if (!inflight || inflight.id !== m.id) return;
+          this._renderWorkerInFlight = null;
           this._renderWorkerPending.delete(m.id);
-          if (m.ok) p.resolve(m.html);
-          else p.reject(new Error(m.error || 'render worker failed'));
+          if (m.ok) inflight.resolve(m.html);
+          else inflight.reject(new Error(m.error || 'render worker failed'));
         };
-        w.onerror = () => { this._failRenderWorker(new Error('render worker error event')); };
+        w.onerror = () => {
+          if (this._renderWorker === w) this._failRenderWorker(new Error('render worker error event'));
+        };
         this._renderWorker = w;
+        return w;
       } catch (_) {
         this._renderWorker = null;
+        return null;
       }
-      return this._renderWorker;
     }
 
     _failRenderWorker(err) {
       const w = this._renderWorker;
-      this._renderWorker = null; // 永久回退（不再重建）
-      if (this._renderWorkerPending) {
-        const pending = Array.from(this._renderWorkerPending.values());
-        this._renderWorkerPending.clear();
-        for (const p of pending) p.reject(err || new Error('render worker failed'));
-      }
+      this._renderWorker = null;
+      this._renderWorkerDisabled = true; // 永久性失败才回退同步渲染
+      const inflight = this._renderWorkerInFlight;
+      this._renderWorkerInFlight = null;
+      if (this._renderWorkerPending) this._renderWorkerPending.clear();
       try { if (w && typeof w.terminate === 'function') w.terminate(); } catch (_) {}
+      if (inflight) { try { inflight.reject(err || new Error('render worker failed')); } catch (_) {} }
+    }
+
+    _abortRenderWorkerForSupersede() {
+      const old = this._renderWorker;
+      const inflight = this._renderWorkerInFlight;
+      this._renderWorkerInFlight = null;
+      if (this._renderWorkerPending) this._renderWorkerPending.clear();
+      if (old) {
+        // 先摘掉回调再 terminate：保证旧 Worker 的任何迟到回调都不会触碰新状态
+        try { old.onmessage = null; old.onerror = null; } catch (_) {}
+        try { old.terminate(); } catch (_) {}
+      }
+      this._renderWorker = null;
+      // 用 null 解决旧 Promise（绝不 reject，以免触发调用方的同步回退重渲染白白耗主线程）
+      if (inflight) { try { inflight.resolve(null); } catch (_) {} }
     }
 
     _renderMarkdownOffMainThread(content, options) {
-      // 说明：此处不直接书写带括号的 UnifiedRenderer 调用字面量——守卫测试
-      // （asset-resilience P0-0d）以「首个调用出现位置必须在存在性守卫之后」校验；方法本体在
-      // render() 之前定义，写全称会让静态扫描误判「先调用后守卫」。经局部引用调用，语义不变。
       const renderer = UnifiedRenderer;
+      if (this._renderWorkerInFlight) {
+        this._abortRenderWorkerForSupersede();
+      }
       const worker = this._getRenderWorker();
       if (!worker) return Promise.resolve(renderer.renderMarkdown(content, options));
       return new Promise((resolve, reject) => {
-        const id = ++this._renderWorkerSeq;
-        this._renderWorkerPending.set(id, { resolve, reject });
+        const id = (this._renderWorkerSeq || 0) + 1;
+        this._renderWorkerSeq = id;
+        this._renderWorkerInFlight = { id, resolve, reject };
+        if (!this._renderWorkerPending) this._renderWorkerPending = new Map();
+        this._renderWorkerPending.set(id, this._renderWorkerInFlight);
         try {
           worker.postMessage({ id, content, options });
         } catch (e) {
-          this._renderWorkerPending.delete(id);
+          // _failRenderWorker 会 reject 当前 _renderWorkerInFlight，让调用方走同步回退（保证不悬挂）
           this._failRenderWorker(e);
-          try { resolve(renderer.renderMarkdown(content, options)); } catch (e2) { reject(e2); }
         }
       });
     }
@@ -273,6 +304,9 @@
           if (__worker) {
             try {
               html = await this._renderMarkdownOffMainThread(renderContent, __renderOpts);
+              // 被更新一代取代的旧 Worker 请求以 null 结束：直接退出（finally 会清理 loading），
+              // 绝不触碰 DOM，也不退回主线程把旧内容再渲染一遍。
+              if (html == null || gen !== this.app._renderGeneration) return;
             } catch (e) {
               console.warn('[preview] Worker 渲染失败，回退主线程渲染:', e);
               html = UnifiedRenderer.renderMarkdown(renderContent, __renderOpts);

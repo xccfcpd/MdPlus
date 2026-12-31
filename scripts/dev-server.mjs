@@ -60,13 +60,17 @@ const isBundle = (f) => /[\\/]unified-bundle\.js$/.test(f);
 
 async function rebuildRendererBundle(reason) {
   try {
+    // 与 scripts/build-renderer.mjs 保持一致（minify + worker 兼容 condition）：
+    // 漏掉这两项会在热重载重打包后生成未压缩/含 document 依赖的 bundle，导致渲染 Worker 加载即抛错。
     await build({
       entryPoints: [RENDERER_ENTRY],
       outfile: BUNDLE_OUT,
       bundle: true,
+      minify: true,
       format: 'iife',
       globalName: 'UnifiedRenderer',
       platform: 'browser',
+      conditions: ['worker'],
       target: ['es2020'],
       legalComments: 'none',
       logLevel: 'silent',
@@ -96,6 +100,8 @@ const WATCH_EXT = new Set(['.html', '.js', '.mjs', '.css', '.json', '.md']);
 function shouldWatch(filename) {
   if (!filename) return false;
   if (/(^|[\\/])\.|~$/.test(filename)) return false; // 跳过隐藏/临时文件
+  // vendor 生成物（src/lib/**）不参与热加载：避免脚本按需加载/vendor 触碰引发页面中途整页刷新
+  if (/^lib[\\/]/.test(filename.replace(/\//g, '\\'))) return false;
   if (isBundle(filename)) return false; // 忽略我们自己产出的 bundle
   if (isRendererSource(filename)) return true; // 渲染器源码单独处理
   const ext = path.extname(filename).toLowerCase();

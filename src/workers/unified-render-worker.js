@@ -12,6 +12,9 @@
  * 协议：
  *   入：{ id, content, options }   options 同 renderMarkdown 第二参（softBreaks/tabSize/extendedSyntax/equationNumbering）
  *   出：{ id, ok: true, html } | { id, ok: false, error }
+ *
+ * 并发约束：主线程 PreviewController 采用单飞行调度 —— 最多只有 1 条请求在 Worker 中执行；
+ * 新渲染到来且旧请求未完成时，主线程直接 terminate 并重建 Worker，故本 Worker 内无需排队/取消协议。
  */
 importScripts('../lib/unified-bundle.js');
 
