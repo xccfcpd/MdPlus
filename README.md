@@ -28,4 +28,6 @@ npm test         # 运行测试
 
 ## 版权与许可
 
+本软件以 GNU General Public License v3.0（GPL-3.0）发布，许可证全文见 [LICENSE](LICENSE)。
+
 基础代码参考 [TizuMark](https://github.com/tizuio/TizuMark-Markdown-Editor)。<br>本软件包含按各自开源许可证（MIT、BSD-3-Clause、Apache-2.0 等）分发的第三方组件，详见软件内「帮助 → 关于」。
