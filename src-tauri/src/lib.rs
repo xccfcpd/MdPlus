@@ -166,7 +166,7 @@ struct ReadFileResult {
     had_errors: bool,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn read_file(path: String) -> Result<ReadFileResult, String> {
     let raw = fs::read(&path).map_err(|e| {
         // 结构化错误 JSON，前端按 kind 映射到错误码（E_NOT_FOUND / E_PERMISSION / E_LOCKED / E_IO）
@@ -487,7 +487,7 @@ struct FileMetaResult {
     meta: Option<FileMeta>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn file_meta_batch(paths: Vec<String>) -> Vec<FileMetaResult> {
     paths
         .into_iter()
@@ -535,7 +535,7 @@ impl Deref for DirListing {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_dir(path: String) -> Result<DirListing, String> {
     let p = std::path::Path::new(&path);
     let _ = safe_write_target(&path).map_err(|e| e)?; // 复用规范化以拒绝越界/关键目录
@@ -844,7 +844,7 @@ fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     result
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn write_file(
     path: String,
     content: String,
@@ -861,7 +861,7 @@ fn write_file(
     atomic_write(&target, &bytes)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn write_binary_file(path: String, contents: String) -> Result<(), String> {
     let target = safe_write_target(&path)?;
     // contents 为 base64 字符串：前端把字节编码成 base64 再传，规避 Tauri v2 把 typed array
@@ -874,7 +874,7 @@ fn write_binary_file(path: String, contents: String) -> Result<(), String> {
     atomic_write(&target, &bytes)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn ensure_dir(path: String) -> Result<(), String> {
     let _ = safe_write_target(&path)?;
     fs::create_dir_all(&path).map_err(|e| e.to_string())
@@ -889,14 +889,14 @@ fn is_path_within(src: &str, dst: &str) -> bool {
     s == d || d.starts_with(&format!("{}/", s))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn rename_path(from: String, to: String) -> Result<(), String> {
     let _ = safe_write_target(&from)?;
     let _ = safe_write_target(&to)?;
     fs::rename(&from, &to).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn remove_path(path: String) -> Result<(), String> {
     let _ = safe_write_target(&path)?;
     let p = std::path::Path::new(&path);
@@ -907,7 +907,7 @@ fn remove_path(path: String) -> Result<(), String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn copy_path(from: String, to: String) -> Result<(), String> {
     let _ = safe_write_target(&from)?;
     let _ = safe_write_target(&to)?;
@@ -944,7 +944,7 @@ fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> Result<()
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn move_path(from: String, to: String) -> Result<(), String> {
     let _ = safe_write_target(&from)?;
     let _ = safe_write_target(&to)?;
@@ -1023,7 +1023,7 @@ struct ImageAssetInfo {
     height: u32,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_image_to_assets(bytes: Vec<u8>, ext: String, assets_dir: String) -> Result<ImageAssetInfo, String> {
     let hash = format!("{:x}", Md5::digest(&bytes));
     let filename = format!("{}.{}", hash, ext);
@@ -1224,7 +1224,7 @@ struct SearchFileEntry {
     relative_path: String,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn search_files(
     path: String,
     extensions: Option<Vec<String>>,
@@ -1315,7 +1315,7 @@ fn search_files_walk(
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn generate_toc(content: String) -> String {
     let mut items: Vec<(usize, String, String)> = Vec::new();
     let mut in_code_block = false;

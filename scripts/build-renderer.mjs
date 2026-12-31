@@ -22,9 +22,14 @@ await build({
   entryPoints: [path.join(root, 'src/unified-renderer.js')],
   outfile: path.join(root, 'src/lib/unified-bundle.js'),
   bundle: true,
+  minify: true, // 冷启动提速：未压缩时 bundle 约 930KB，压缩后显著降低解析/编译耗时
   format: 'iife',
   globalName: 'UnifiedRenderer',
   platform: 'browser',
+  // Worker 兼容：decode-named-character-reference 的 browser 导出依赖 document.createElement('i')，
+  // 在 Web Worker（无 document）中加载即抛 ReferenceError；其 worker 导出走 character-entities 纯查表，
+  // 输出一致且无 DOM 依赖 —— 这样同一份 bundle 可同时用于主线程与渲染 Worker。
+  conditions: ['worker'],
   target: ['es2020'],
   legalComments: 'none',
   logLevel: 'info',

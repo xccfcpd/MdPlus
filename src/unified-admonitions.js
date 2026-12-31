@@ -116,6 +116,11 @@ function getAdmonitionTitleHTML(type, customTitle) {
 }
 
 function convertAdmonitions(content) {
+  // 快速短路：没有 !!! / ??? / ::: 任一标记时不可能存在 admonition 块
+  const src = String(content);
+  if (src.indexOf('!!!') === -1 && src.indexOf('???') === -1 && src.indexOf(':::') === -1) {
+    return { content, blocks: [] };
+  }
   const blocks = [];
   const text = convertAdmonitionsInto(String(content), blocks);
   return { content: text, blocks: blocks };

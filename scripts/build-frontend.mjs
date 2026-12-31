@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { transform } from 'esbuild';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
@@ -50,13 +51,29 @@ try {
 }
 
 let copied = 0;
-function copyTree(from, to) {
+let minified = 0;
+let rawBytes = 0;
+let minBytes = 0;
+// release 提速：自有 JS（src/**/*.js，排除已压缩/体积巨大的 vendor 库 src/lib/**）逐文件 esbuild 压缩，
+// 保持原文件名与 <script> 引用不变（不合并、不改全局模式），只降低解析/编译体积。
+// vendor 库（mermaid/echarts/codemirror/... 与已压缩的 unified-bundle）原样拷贝。
+async function copyTree(from, to, opts = {}) {
   fs.mkdirSync(to, { recursive: true });
   for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
     const s = path.join(from, entry.name);
     const d = path.join(to, entry.name);
     if (entry.isDirectory()) {
-      copyTree(s, d);
+      // src/lib 是 vendor / 已压缩产物（含 unified-bundle 与第三方 .min.js），原样拷贝不重复压缩
+      const nextOpts = (from === srcDir && entry.name === 'lib') ? { ...opts, minifyJs: false } : opts;
+      await copyTree(s, d, nextOpts);
+    } else if (opts.minifyJs && entry.name.endsWith('.js')) {
+      const code = fs.readFileSync(s, 'utf8');
+      const out = await transform(code, { minify: true, target: 'es2020', legalComments: 'none' });
+      fs.writeFileSync(d, out.code);
+      copied += 1;
+      minified += 1;
+      rawBytes += code.length;
+      minBytes += out.code.length;
     } else {
       fs.copyFileSync(s, d);
       copied += 1;
@@ -64,14 +81,14 @@ function copyTree(from, to) {
   }
 }
 
-copyTree(srcDir, distDir);
+await copyTree(srcDir, distDir, { minifyJs: true });
 // 顶层 assets（图标等）一并带进 dist，保证 release 产物自包含。
 if (fs.existsSync(assetsDir)) {
-  copyTree(assetsDir, path.join(distDir, 'assets'));
+  await copyTree(assetsDir, path.join(distDir, 'assets'));
 }
 
 console.log(
-  `✓ 前端已编排到 dist/（拷贝 ${copied} 个文件，含已生成的 unified-bundle.js 与 vendor 库）。\n` +
+  `✓ 前端已编排到 dist/（拷贝 ${copied} 个文件，其中压缩自有 JS ${minified} 个：${(rawBytes / 1024).toFixed(0)}KB → ${(minBytes / 1024).toFixed(0)}KB；vendor 库原样拷贝）。\n` +
     '  tauri.conf.json frontendDist = ../dist（release 加载本目录）；dev 走 devUrl 静态 server（src/）。'
 );
 

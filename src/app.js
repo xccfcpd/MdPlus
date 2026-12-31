@@ -588,7 +588,8 @@ window.addEventListener('DOMContentLoaded', async () => {
 
     updateLoadingProgress(100, tInit('progressReady'));
     await window.editor.initFileWatcher();
-    await new Promise(r => setTimeout(r, 300));
+    // 冷启动提速：这里原先固定再等 300ms 才隐藏加载遮罩（仅为让 100% 进度多停留一会儿），
+    // 纯属人为延迟；去掉后启动收尾立省 0.3s（加载遮罩本身仍有 200ms 最短展示时长兜底）。
   } catch (e) {
     console.error('Initialization error:', e);
     // 初始化异常对用户可见（否则整页空白无提示）；toast:false 避免依赖尚未就绪的 UI，改用页面顶部错误条

@@ -20,8 +20,15 @@
           // （预览侧还要再数一遍行数）。三者都接受 content 参数，这里统一读一次传下去。
           const content = this.cm.getValue();
           this.updatePreview(true, content);
-          this.updateWordCount(content);
-          this.updateOutline(content);
+          // 字数统计与大纲抽取延后到下一轮事件循环：让浏览器先把新预览绘制出来，
+          // 避免在大文档上把「DOM 文本遍历 + 标题重排」挤进同一帧造成掉帧。
+          // content 由闭包固定，后续输入会由新一轮防抖覆盖，不会写回旧统计。
+          if (this._deferredStatsTimer) clearTimeout(this._deferredStatsTimer);
+          this._deferredStatsTimer = setTimeout(() => {
+            this._deferredStatsTimer = null;
+            this.updateWordCount(content);
+            this.updateOutline(content);
+          }, 0);
         }, 300);
       },
       // 从预览元素获取对应的源文件行号（通过 unified 嵌入的 data-source-line）

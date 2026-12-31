@@ -231,6 +231,11 @@ function looksLikeMath(inner) {
 }
 
 function guardMathBlocks(content) {
+  // 快速短路：没有 `$` 且不含 <code> 标签时，本函数除原样拷贝外不会改写任何内容
+  //（反引号分支只用于判断 $ 是否位于行内代码内；无 $ 时状态跟踪对输出无影响）。
+  if (content.indexOf('$') === -1 && !/<code[\s>]/i.test(content)) {
+    return { content, placeholders: [] };
+  }
   const placeholders = [];
   let result = '';
   let i = 0;
@@ -418,6 +423,8 @@ function guardMathBlocks(content) {
 // behavior aligned with GitHub/Gitee: the fence body is rendered as block math without
 // requiring $$ delimiters inside (matches GitHub's ```math documentation).
 function convertMathFences(content) {
+  // 快速短路：没有 math/latex/tex 围栏起始行时原样返回（逐行扫描代价不小）
+  if (!/^ {0,3}(`{3,}|~{3,})\s*(?:math|latex|tex)\s*$/im.test(content)) return content;
   const lines = content.split('\n');
   const out = [];
   let i = 0;
@@ -515,6 +522,8 @@ function getAlertTitleHTML(type, customTitle) {
 }
 
 function convertAlerts(content) {
+  // 快速短路：无 `[!` 时不可能存在 > [!TYPE] 提示块
+  if (content.indexOf('[!') === -1) return { content, alertBlocks: [] };
   const lines = content.split('\n');
   const result = [];
   const alertBlocks = [];
@@ -593,6 +602,8 @@ function restoreAlerts(html, alertBlocks) {
 // Convert definition lists
 // 为 <dl>/<dt>/<dd> 添加 data-source-line，确保滚动同步能映射到这些元素
 function convertDefLists(content) {
+  // 快速短路：没有以 `: ` / `:` 开头的定义行时不可能触发定义列表转换
+  if (!/^:(?: |$)/m.test(content)) return content;
   const lines = content.split('\n');
   const result = [];
   let i = 0;
@@ -649,6 +660,8 @@ function convertDefLists(content) {
 // e.g., > text\n| a | b |\n| - | - |\n| 1 | 2 |
 // Converts to HTML <table> before unified pipeline so remark doesn't miss them
 function convertContainerTables(content) {
+  // 快速短路：没有表格行（|）或分隔行标记（---）时不可能命中转换分支
+  if (content.indexOf('|') === -1 || content.indexOf('---') === -1) return content;
   const lines = content.split('\n');
   const result = [];
   let i = 0;
@@ -835,6 +848,8 @@ function renderCellContent(text) {
 
 // Extract abbreviations and hide from output
 function extractAbbreviations(content) {
+  // 快速短路：没有 `*[` 开头的行时不可能有缩写定义
+  if (!/^\*\[/m.test(content)) return { content, abbreviations: [] };
   const abbrs = [];
   const lines = content.split('\n');
   const result = [];
@@ -893,6 +908,7 @@ function restoreMathBlocks(html, placeholders, eqLabels) {
     console.warn('[math] 公式引用诊断（' + _lastEquationWarnings.length + ' 条）：' +
       _lastEquationWarnings.map((w) => w.type + ' ' + w.label).join('；'));
   }
+  if (!placeholders.length) return html;
   let result = html;
   for (let idx = 0; idx < placeholders.length; idx++) {
     const ph = placeholders[idx];
@@ -1096,6 +1112,8 @@ function embedAbbrData(html, abbreviations) {
 }
 
 function convertHighlights(html) {
+  // 快速短路：全文没有 `==` 时无须逐字符扫描
+  if (html.indexOf('==') === -1) return html;
   let result = '';
   let i = 0;
   const len = html.length;
@@ -1226,6 +1244,8 @@ function remarkHardBreaksOnly() {
 // Extracts [^id]: definition lines, supports multi-paragraph definitions
 // (continuation lines indented by at least 2 spaces or a tab).
 function extractFootnotes(content) {
+  // 快速短路：没有 `[^` 时既无脚注定义也无脚注引用
+  if (content.indexOf('[^') === -1) return { content, definitions: [] };
   const lines = content.split('\n');
   const cleaned = [];
   const definitions = [];
@@ -1312,6 +1332,9 @@ function renderFootnotes(html, definitions, mathPlaceholders) {
   let i = 0;
   const skipTags = ['code', 'pre', 'a', 'katex'];
   const skipStack = [];
+  // sticky 正则只在当前字符是 `[` 时尝试匹配：替换原先每个字符都 `html.substring(i).match(...)`
+  // 的写法（会为每个字符分配一份剩余 HTML 子串，O(N²) —— 公式/链接多的文档渲染明显卡顿）。
+  const refRe = /\[\^([^\]]+)\]/y;
 
   while (i < html.length) {
     if (html[i] === '<') {
@@ -1330,10 +1353,11 @@ function renderFootnotes(html, definitions, mathPlaceholders) {
 
       result += html.substring(i, end + 1);
       i = end + 1;
-    } else if (skipStack.length === 0) {
-      // Look for [^id]
-      const refMatch = html.substring(i).match(/\[\^([^\]]+)\]/);
-      if (refMatch && refMatch.index === 0) {
+    } else if (skipStack.length === 0 && html[i] === '[' && html[i + 1] === '^') {
+      // Look for [^id] at current position
+      refRe.lastIndex = i;
+      const refMatch = refRe.exec(html);
+      if (refMatch) {
         const refId = refMatch[1];
         const fn = fnIds.find(f => f.id === refId);
         if (fn) {
@@ -1462,21 +1486,62 @@ function rehypeCleanOfficeNamespaces() {
 function unifiedToHtml(md) {
   let html;
   try {
-    const processor = unified()
-      .use(remarkParse)
-      .use(remarkGfm, { singleTilde: false })
-      .use(remarkRehype, { allowDangerousHtml: true })
-      .use(rehypeRaw);
-    if (rehypeSanitize && rehypeSanitize.defaultSchema) {
-      processor.use(rehypeSanitize, buildSanitizeSchema());
+    // 复用同一个片段处理器：原来每个脚注定义都重新 unified().use(...) 构建一遍管线，开销明显。
+    if (!_fragmentProcessor) {
+      const processor = unified()
+        .use(remarkParse)
+        .use(remarkGfm, { singleTilde: false })
+        .use(remarkRehype, { allowDangerousHtml: true })
+        .use(rehypeRaw);
+      if (rehypeSanitize && rehypeSanitize.defaultSchema) {
+        processor.use(rehypeSanitize, buildSanitizeSchema());
+      }
+      processor.use(rehypeStringify, { allowDangerousHtml: true });
+      _fragmentProcessor = processor;
     }
-    processor.use(rehypeStringify, { allowDangerousHtml: true });
-    html = processor.processSync(md).toString();
+    html = _fragmentProcessor.processSync(md).toString();
   } catch (e) {
     console.error('Unified fragment rendering error:', e);
     return '<pre>' + escapeHTML(md) + '</pre>';
   }
   return sanitizeHTML(html);
+}
+// 片段渲染处理器缓存（unifiedToHtml 用；首次调用时惰性构建）
+let _fragmentProcessor = null;
+
+// 主渲染处理器缓存：按 softBreaks 分两套复用（unified 处理器在 processSync 后冻结，但可重复调用；
+// 自定义插件均为无状态 transformer，每次运行自建临时状态）。省去每次渲染重新组装 10+ 插件与 schema 的固定开销。
+const _mainProcessors = Object.create(null);
+function getMainProcessor(softBreaks) {
+  const key = softBreaks ? 'soft' : 'hard';
+  if (_mainProcessors[key]) return _mainProcessors[key];
+  const processor = unified()
+    .use(remarkParse)
+    .use(remarkGfm, { singleTilde: false })
+    .use(remarkSourceLine);
+  if (softBreaks) {
+    // 软换行开启：所有换行（单 \n 与硬换行）统一渲染为 <br>
+    processor.use(remarkBreaks);
+    processor.use(remarkSoftBreaks);
+  } else {
+    // 软换行关闭：仅硬换行（两空格 / 反斜杠）渲染为 <br>，单 \n 保持默认软换行（不生成 br）
+    processor.use(remarkHardBreaksOnly);
+  }
+  processor
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(rehypeRaw)
+    .use(rehypeCleanOfficeNamespaces);
+  // 若 rehype-sanitize 可用，用扩展 schema：保留 img 的 width/height/srcset（让「指定显示尺寸」生效），
+  // 并允许 file: scheme（demo.md 声明支持 file:// 写法）。缺失时跳过，由下方 sanitizeHTML 兜底净化。
+  if (rehypeSanitize && rehypeSanitize.defaultSchema) {
+    processor.use(rehypeSanitize, buildSanitizeSchema());
+  }
+  processor.use(rehypeHeadingIds);
+  processor.use(rehypeInlineBacktickMath);
+  processor.use(rehypeInlineDollarBacktickMath);
+  processor.use(rehypeStringify, { allowDangerousHtml: true });
+  _mainProcessors[key] = processor;
+  return processor;
 }
 
 // ============================================================
@@ -1497,6 +1562,11 @@ function unifiedToHtml(md) {
 // 对已是 CommonMark 合规缩进的文档结果幂等。
 // ============================================================
 function normalizeListIndentation(content, tabSize) {
+  // 快速短路：无「带前导空白的列表项」且无「非 1 起始的有序列表项」时，本函数对每行都是恒等变换
+  //（顶层列表项 delta=0、不插空行；续行不会被平移），lineMap 无需还原行号。
+  const hasIndentedItem = /^[ \t]+(?:[-*+]|\d+[.)])[ \t]/m.test(content);
+  const hasNonOneOrdered = /^[ \t]*(?:[2-9]|\d{2,})[.)][ \t]/m.test(content);
+  if (!hasIndentedItem && !hasNonOneOrdered) return { text: content, lineMap: null };
   const ts = tabSize && tabSize > 0 ? tabSize : 4;
   const lines = content.split('\n');
   const out = [];
@@ -1587,7 +1657,7 @@ function renderMarkdown(content, options) {
   const softBreaks = opts.softBreaks === true;
   const extendedSyntax = opts.extendedSyntax !== false;
   // 0. 统一换行符为 LF，避免 CRLF 的 \r 污染后续行数统计
-  content = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  if (content.indexOf('\r') !== -1) content = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 
   // 0. Convert GitHub-style math fences (```math/```latex/```tex) → $$...$$ blocks
   content = convertMathFences(content);
@@ -1634,35 +1704,10 @@ function renderMarkdown(content, options) {
   processed = footnoteResult.content;
   const footnoteDefs = footnoteResult.definitions;
 
-  // 5. Unified pipeline
+  // 5. Unified pipeline（复用缓存的处理器实例，避免每次重渲染重新组装插件链与 sanitize schema）
   let html;
   try {
-    const processor = unified()
-      .use(remarkParse)
-      .use(remarkGfm, { singleTilde: false })
-      .use(remarkSourceLine);
-    if (softBreaks) {
-      // 软换行开启：所有换行（单 \n 与硬换行）统一渲染为 <br>
-      processor.use(remarkBreaks);
-      processor.use(remarkSoftBreaks);
-    } else {
-      // 软换行关闭：仅硬换行（两空格 / 反斜杠）渲染为 <br>，单 \n 保持默认软换行（不生成 br）
-      processor.use(remarkHardBreaksOnly);
-    }
-    processor
-      .use(remarkRehype, { allowDangerousHtml: true })
-      .use(rehypeRaw)
-      .use(rehypeCleanOfficeNamespaces);
-    // 若 rehype-sanitize 可用，用扩展 schema：保留 img 的 width/height/srcset（让「指定显示尺寸」生效），
-    // 并允许 file: scheme（demo.md 声明支持 file:// 写法）。缺失时跳过，由下方 sanitizeHTML 兜底净化。
-    if (rehypeSanitize && rehypeSanitize.defaultSchema) {
-      processor.use(rehypeSanitize, buildSanitizeSchema());
-    }
-    processor.use(rehypeHeadingIds);
-    processor.use(rehypeInlineBacktickMath);
-    processor.use(rehypeInlineDollarBacktickMath);
-    processor.use(rehypeStringify, { allowDangerousHtml: true });
-    html = processor.processSync(processed).toString();
+    html = getMainProcessor(softBreaks).processSync(processed).toString();
   } catch (e) {
     // Fallback: return raw content wrapped in <pre>
     console.error('Unified rendering error:', e);

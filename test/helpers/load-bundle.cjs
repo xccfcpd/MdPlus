@@ -21,7 +21,8 @@ const BUNDLE_PATH = path.join(ROOT, 'src', 'lib', 'unified-bundle.js');
 const BUILD_HINT = '请运行：npm run build:renderer';
 
 // jsdom 的 window.eval 不会把顶层 var 挂到 window 上，需显式改写成 window 赋值
-const VAR_DECL = 'var UnifiedRenderer =';
+// （bundle 已开启 esbuild minify：可能是 `var UnifiedRenderer =` 或 `var UnifiedRenderer=`，用正则兼容两种）
+const VAR_DECL_RE = /var UnifiedRenderer\s*=/;
 const WIN_DECL = 'window.UnifiedRenderer =';
 
 let cached = null;
@@ -40,13 +41,13 @@ function readBundleSource() {
   if (cached != null) return cached;
   assertBundleExists();
   const raw = fs.readFileSync(BUNDLE_PATH, 'utf8');
-  if (!raw.includes(VAR_DECL)) {
+  if (!VAR_DECL_RE.test(raw)) {
     throw new Error(
-      `构建产物形态异常：${BUNDLE_PATH} 未找到 "${VAR_DECL}"。\n` +
+      `构建产物形态异常：${BUNDLE_PATH} 未找到 "var UnifiedRenderer ="。\n` +
       `可能是 esbuild 配置（globalName / format）变更。${BUILD_HINT}`,
     );
   }
-  cached = raw.replace(VAR_DECL, WIN_DECL);
+  cached = raw.replace(VAR_DECL_RE, WIN_DECL);
   return cached;
 }
 
