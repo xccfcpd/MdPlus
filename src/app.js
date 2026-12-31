@@ -95,6 +95,7 @@ class MarkdownEditor {
     this.lineCountEl = document.getElementById('line-count');
 
     this.initEditor();
+    this.initImeAnchor();   // issue #113：窗口移动/缩放后 WebView2 IME 重锚护栏（仅 Windows）
     this.applyShortcuts();
     this.initEventListeners();
     this.initResizer();
@@ -404,6 +405,7 @@ Object.assign(MarkdownEditor.prototype, TMFormat.mixin);
 Object.assign(MarkdownEditor.prototype, TMCtxMenu.mixin);
 Object.assign(MarkdownEditor.prototype, TMSlash.mixin);
 Object.assign(MarkdownEditor.prototype, TMLifecycle.mixin);
+Object.assign(MarkdownEditor.prototype, TMImeAnchor.mixin);
 Object.assign(MarkdownEditor.prototype, TMToolbar.mixin);
 Object.assign(MarkdownEditor, TMExport.statics);
 

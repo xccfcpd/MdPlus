@@ -200,4 +200,62 @@ if (missing > 0) {
   process.exit(1);
 }
 
+// TizuMark CM5 本地补丁（移植自上游 issue #58，2026-12-14）：
+// codemirror.js 是从 node_modules 确定性再生的 vendor 副本（src/lib/codemirror/ 在
+// .gitignore 内、不进 git），下列修复只存在于该文件——每次复制后必须在此重新打，
+// 否则下一次 npm install / npm ci 会抹掉修复、问题静默复发。
+// 口径：严格字符串替换。已含 marker = 幂等跳过；锚点消失且无 marker = vendor 源码
+// 变了（CM 升级等）→ 必须失败显式报出，绝不静默跳过（静默 = 修复悄悄丢失）。
+//
+// GitHub issue #58（2026-12-14）：中文 IME 组合期内第一次敲空格无法上屏，
+// 需重新拼音再敲一次才行。
+// 根因：CM5 onFocus 的 webkit 20ms 延迟 reset（codemirror.js L3366）在首次
+// 聚焦后落在拼音组合中途 → ContentEditableInput.reset() → forceCompositionEnd()
+// 把组合强行提交，空格那一下的选字通道已被打断；第二次输入编辑器已聚焦不再走
+// onFocus，故正常。
+// 修法：reset() 在 composing 期直接跳过（不 forceCompositionEnd）。上屏文本仍由
+// compositionend 后的 'input' 事件 → readFromDOMSoon 正常读进模型，不丢字。
+// 守卫放在 reset() 层覆盖 onFocus 20ms timer 与其他 reset 调用点
+// （ensurePolled 等需要强制结束的通道直接调 forceCompositionEnd，不受影响）。
+function applyTizuMarkCm5Patches() {
+  const dest = path.join(LIB, 'codemirror', 'codemirror.js');
+  let code = fs.readFileSync(dest, 'utf8');
+  const patches = [
+    {
+      name: 'reset() 组合期跳过（issue #58 首次拼音敲空格上屏失败修复）',
+      marker: '// TizuMark 补丁（2026-12-14 issue #58）：组合期内 reset 会走 forceCompositionEnd',
+      from: 'ContentEditableInput.prototype.reset = function () {\n    this.forceCompositionEnd();\n  };',
+      to: 'ContentEditableInput.prototype.reset = function () {\n'
+        + '    // TizuMark 补丁（2026-12-14 issue #58）：组合期内 reset 会走 forceCompositionEnd\n'
+        + '    // 的 blur+focus 强制提交拼音，导致首次敲空格无法选字上屏（第二次输入因编辑器\n'
+        + '    // 已聚焦、不再触发 onFocus 才正常）。组合期跳过；上屏文本由 compositionend\n'
+        + '    // 后的 input 事件 → readFromDOMSoon 正常读进模型，不丢字。\n'
+        + '    if (this.composing) return;\n'
+        + '    this.forceCompositionEnd();\n'
+        + '  };',
+    },
+  ];
+  let bad = 0;
+  for (const p of patches) {
+    if (code.indexOf(p.marker) !== -1) {
+      console.log('[ensure-vendor] CM5 补丁已在（幂等跳过）：' + p.name);
+      continue;
+    }
+    if (code.indexOf(p.from) === -1) {
+      console.error(`[ensure-vendor] CM5 补丁锚点未找到：${p.name}（vendor 源码已变化，须更新补丁；拒绝继续以免修复静默丢失）`);
+      bad++;
+      continue;
+    }
+    code = code.replace(p.from, p.to);
+    console.log('[ensure-vendor] CM5 补丁已应用：' + p.name);
+  }
+  fs.writeFileSync(dest, code);
+  if (bad > 0) {
+    console.error(`[ensure-vendor] ${bad} 个 CM5 补丁未应用，vendor 不完整`);
+    process.exit(1);
+  }
+}
+
+applyTizuMarkCm5Patches();
+
 console.log('[ensure-vendor] vendor 同步完成：src/lib（codemirror/katex/mermaid/echarts/graphviz/wavedrom/html2canvas/markdown-it/highlight.js/markmap）');

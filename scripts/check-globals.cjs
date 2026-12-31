@@ -38,7 +38,7 @@ const KNOWN_GLOBALS = new Set([
   'RuntimeEnv', // 运行时环境探测与诊断（宿主布局/帧调度差异收口 + warnOnce），2026-09-26 引入
   // 以下为 master 模块统一导出重构注入的 TM* 命名空间（重基后生效，均为刻意导出）
   'TMConst', 'TMCtxMenu', 'TMEditorCore', 'TMExport', 'TMFiles', 'TMFind', 'TMFont',
-  'TMFormat', 'TMLayout', 'TMLifecycle', 'TMMiscUI', 'TMNotify', 'TMPreviewSync',
+  'TMFormat', 'TMLayout', 'TMLifecycle', 'TMImeAnchor', 'TMMiscUI', 'TMNotify', 'TMPreviewSync',
   'TMSettings', 'TMShortcuts', 'TMSlash', 'TMTabs', 'TMTheme', 'TMToolbar', 'TMUpdater',
 ]);
 
