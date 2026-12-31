@@ -540,16 +540,12 @@
        auto-render.min.js 之前，否则 auto-render 渲染时拿不到 \ce 宏。 -->
   <script src="lib/katex/mhchem.min.js"></script>
   <script src="lib/katex/auto-render.min.js"></script>
-  <script src="lib/mermaid/mermaid.min.js"></script>
-  <!-- 图表引擎（Mermaid 之外）：ECharts / Graphviz / WaveDrom 三个库**不在启动期加载**。
-       它们只在文档里真的出现对应代码块（```echarts / ```dot / ```wavedrom）时才用得到，
-       故改为首次遇到时按需加载（diagram-renderers.js: ensureEngine）。graphviz.min.js 把
-       WASM 以 base64 内联在文件内，启动就解析它最不划算。
-       wavedrom 的皮肤脚本（给 window.WaveSkin 赋值，缺失会抛 "no skins found"）由同一处按
-       「主库 → 皮肤」顺序一起加载，故这里不再常驻。
-       ⚠ mermaid 仍保持常驻：它的**同步占位阶段**（preview-post: prepareMermaidPlaceholders）
-       以「mermaid 全局是否存在」决定是否建占位容器，改懒加载须先重构该阶段（否则首次打开含
-       图文档时会整篇不渲染），收益/风险比不划算（2026-09-26）。 -->
+  <!-- 图表引擎一律按需加载（2026-12 性能优化）：
+       · ECharts / Graphviz / WaveDrom（含皮肤）由 diagram-renderers.js 的 ensureEngine 首次遇到才加载；
+         graphviz.min.js 把 WASM 以 base64 内联在文件内，启动解析最不划算。
+       · Mermaid（约 3.3MB，启动期最重的第三方脚本）改为由 preview-post.js 的 ensureMermaidLoaded
+         按需加载：仅当本次渲染的 HTML 含 mermaid / PlantUML / D2 代码块时，PreviewController 才在写入
+         DOM 前 await 它（vendor 路径声明在 preview-post.js 的 MERMAID_VENDOR_SRC）。 -->
   <!-- html2canvas（PNG 导出 / 图表转 PNG）与 html-docx（Word 的 altChunk 回退路径）都只在
        导出时才用得到，已改为导出时按需加载（export.js: _ensureHtml2CanvasLoaded /
        _ensureHtmlDocxLoaded），不再占用冷启动解析时间（2026-09-26）。 -->

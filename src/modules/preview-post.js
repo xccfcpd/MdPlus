@@ -463,6 +463,67 @@ function logDiagramError(err, detail) {
   return true;
 }
 
+// ---- Mermaid 懒加载（冷启动提速） ----
+// index.html 不再常驻加载 lib/mermaid/mermaid.min.js（约 3.3MB，启动期最重的第三方脚本）。
+// 仅当渲染出的 HTML 含 mermaid / PlantUML / D2 代码块时，才按需注入脚本并等待就绪：
+// PreviewController 会在把 HTML 写入 DOM 之前 await ensureMermaidLoaded()，因此同步占位/缓存复活
+// 逻辑保持原样（不闪源码），不含这些代码块的文档完全不加载该脚本。
+// prepareMermaidPlaceholders 仍保留「typeof mermaid === 'undefined' 早退」以兼容单测/缺库降级。
+const MERMAID_VENDOR_SRC = 'lib/mermaid/mermaid.min.js';
+let _mermaidLoadPromise = null;
+let _mermaidLoadTimeoutMs = 6000;
+function setMermaidLoadTimeout(ms) {
+  _mermaidLoadTimeoutMs = (typeof ms === 'number' && ms >= 0) ? ms : 6000;
+}
+function ensureMermaidLoaded() {
+  if (typeof mermaid !== 'undefined') return Promise.resolve(true);
+  if (typeof document === 'undefined' || typeof window === 'undefined' || !document.head) return Promise.resolve(false);
+  // jsdom 等不执行外链脚本的测试宿主不发起真实加载（否则要等满超时才早退）
+  try {
+    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+    if (/jsdom/i.test(ua)) return Promise.resolve(false);
+  } catch (_) {}
+  if (_mermaidLoadPromise) return _mermaidLoadPromise;
+  _mermaidLoadPromise = new Promise((resolve) => {
+    const el = document.createElement('script');
+    el.src = MERMAID_VENDOR_SRC;
+    el.async = false;
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (!ok) _mermaidLoadPromise = null; // 失败允许下次重试
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), _mermaidLoadTimeoutMs);
+    el.onload = () => finish(typeof mermaid !== 'undefined');
+    el.onerror = () => finish(false);
+    (document.head || document.documentElement).appendChild(el);
+  });
+  return _mermaidLoadPromise;
+}
+
+// 视口优先级：取元素到当前视口的距离（在视口内为 0，越小越优先；无法布局时返回 0 保持原序）。
+function viewportProximity(el) {
+  try {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return 0;
+    const r = el.getBoundingClientRect();
+    if (!r) return 0;
+    if (r.width === 0 && r.height === 0 && r.top === 0 && r.bottom === 0) return 0; // jsdom / 未布局
+    const vh = (typeof window !== 'undefined' && window.innerHeight) || 800;
+    if (r.bottom < 0) return -r.bottom;
+    if (r.top > vh) return r.top - vh;
+    return 0;
+  } catch (_) { return 0; }
+}
+function sortByViewportProximity(items, getEl) {
+  if (!Array.isArray(items) || items.length < 2) return items;
+  const ranked = items.map((it, i) => ({ it, i, d: viewportProximity(getEl(it)) }));
+  ranked.sort((a, b) => (a.d - b.d) || (a.i - b.i)); // 稳定排序
+  return ranked.map((x) => x.it);
+}
+
 // ① 同步：mermaid 系（含 PlantUML / D2 转换结果）占位。
 //    **命中缓存的当场复原成图**（连占位都不显示）—— 这是"滚动/打字重渲染不再闪一下"的关键：
 //    窗口切片重渲染时，视口里的图绝大多数都渲染过，复原全部发生在同一个同步任务里，
@@ -519,6 +580,8 @@ async function renderMermaidPlaceholders(pres, opts) {
 
   // 只渲染未命中的（命中复用的不再跑 mermaid.run，避免 "already rendered" 报错）
   if (toRender.length === 0) return;
+  // 视口优先：当前可见（或离视口最近）的图先渲染，长文档里先出眼前内容
+  const renderQueue = sortByViewportProximity(toRender, (x) => x.container);
 
   // 分批渲染：每批上限 MERMAID_BATCH 个图，批间让出一帧，避免单文档含大量
   // Mermaid 图时 mermaid.run 一次性同步占满主线程导致界面「假死」（大文档 / 多图场景常见）。
@@ -531,8 +594,8 @@ async function renderMermaidPlaceholders(pres, opts) {
       securityLevel: 'strict',
       fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--font-preview').trim() || '-apple-system, sans-serif',
     });
-    for (let i = 0; i < toRender.length; i += MERMAID_BATCH) {
-      const batch = toRender.slice(i, i + MERMAID_BATCH);
+    for (let i = 0; i < renderQueue.length; i += MERMAID_BATCH) {
+      const batch = renderQueue.slice(i, i + MERMAID_BATCH);
       // 启动时会遇到「本批容器已被下一次渲染换掉」的竞态：mermaid 拿到已脱离文档的节点会抛
       // "Cannot read properties of null (reading 'getAttribute'/'getBBox')"（实测启动渲染 3 批全中）。
       // 脱离文档的容器已被新容器取代，渲染它既无意义也只会污染控制台 → 跳过。
@@ -827,7 +890,8 @@ async function renderNativePlaceholders(preview, jobs, opts, isStale) {
   };
 
   // 逐个渲染（顺序 await：同一篇里的多个图只触发一次 wasm 初始化）
-  const list = jobs || [];
+  // 视口优先渲染：当前可见（或最接近视口）的图先画，远离视口的稍后（仍全部 await 完成后才返回）
+  const list = sortByViewportProximity(jobs || [], (j) => j.container);
   for (let i = 0; i < list.length; i++) {
     const job = list[i];
     const container = job.container;
@@ -985,6 +1049,7 @@ if (typeof window !== 'undefined' && typeof module === 'undefined') {
     convertMermaidSources, buildDiagramContainer, DIAGRAM_HTML_CACHEABLE,
     prepareDiagramPlaceholders, renderDiagramPlaceholders, rethemeNativeDiagrams,
     addCopyButtons, getRawCodeText,
+    ensureMermaidLoaded, setMermaidLoadTimeout, MERMAID_VENDOR_SRC,
   };
 }
 if (typeof module !== 'undefined' && module.exports) {
@@ -995,5 +1060,6 @@ if (typeof module !== 'undefined' && module.exports) {
     prepareDiagramPlaceholders, renderDiagramPlaceholders, rethemeNativeDiagrams,
     addCopyButtons, EMOJI_MAP,
     protectUnpairedDollar, getRawCodeText,
+    ensureMermaidLoaded, setMermaidLoadTimeout, MERMAID_VENDOR_SRC,
   };
 }

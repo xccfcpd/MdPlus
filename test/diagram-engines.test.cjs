@@ -53,9 +53,13 @@ test('diagramTypeFromLanguage：语言标记映射与别名', () => {
 
 test('index.html 常驻脚本与「按需加载」清单一致，且不含远程 CDN', () => {
   const html = fs.readFileSync(INDEX, 'utf8');
-  // mermaid 仍**常驻**：它的同步占位阶段（preview-post: prepareMermaidPlaceholders）以
-  // 「mermaid 全局是否存在」决定是否建占位容器，改懒加载需先重构该阶段（见 index.html 注释）。
-  assert.ok(html.includes('src="lib/mermaid/mermaid.min.js"'), 'index.html 应常驻加载 mermaid');
+  // Mermaid 自 2026-12 起改为懒加载（约 3.3MB，冷启动最重的脚本）：仅当渲染 HTML 含
+  // mermaid / PlantUML / D2 代码块时，由 preview-post.js 的 ensureMermaidLoaded 注入脚本。
+  // 入口不得再常驻该脚本，其 vendor 路径声明在 preview-post.js 的 MERMAID_VENDOR_SRC。
+  assert.ok(!html.includes('src="lib/mermaid/mermaid.min.js"'), 'index.html 不应再常驻加载 mermaid（应改为按需加载）');
+  const ppSrc = fs.readFileSync(path.join(ROOT, 'src', 'modules', 'preview-post.js'), 'utf8');
+  assert.ok(ppSrc.includes("'lib/mermaid/mermaid.min.js'") && /function ensureMermaidLoaded\s*\(/.test(ppSrc),
+    'preview-post.js 应声明 mermaid 按需加载路径与 ensureMermaidLoaded');
   assert.ok(html.includes('src="modules/diagram-renderers.js"'), 'index.html 缺少 <script src="modules/diagram-renderers.js">');
   // ECharts / Graphviz / WaveDrom（含皮肤）自 2026-09-26 起改为「首次遇到该类型代码块才加载」：
   // 入口**不得**再常驻这几个脚本，其路径改为在 diagram-renderers.js 的 ENGINE_VENDORS 里声明。

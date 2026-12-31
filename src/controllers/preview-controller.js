@@ -40,6 +40,62 @@
       return this.render();
     }
 
+    // ---- 渲染 Worker：把纯 JS 的 unified/remark/rehype 管线挪到后台线程，主线程只做 DOM 后处理 ----
+    // 仅在真实浏览器/WebView 启用（jsdom 单测环境不提供 Worker，自动回退主线程同步渲染）。
+    // 失败（脚本 404 / Worker 异常）时终止并永久回退同步渲染，不影响首屏可用性。
+    _getRenderWorker() {
+      if (this._renderWorker !== undefined) return this._renderWorker;
+      this._renderWorker = null;
+      try {
+        if (typeof Worker === 'undefined') return null;
+        const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+        if (/jsdom/i.test(ua)) return null;
+        const w = new Worker('workers/unified-render-worker.js');
+        this._renderWorkerPending = new Map();
+        this._renderWorkerSeq = 0;
+        w.onmessage = (ev) => {
+          const m = ev.data || {};
+          const p = this._renderWorkerPending && this._renderWorkerPending.get(m.id);
+          if (!p) return;
+          this._renderWorkerPending.delete(m.id);
+          if (m.ok) p.resolve(m.html);
+          else p.reject(new Error(m.error || 'render worker failed'));
+        };
+        w.onerror = () => { this._failRenderWorker(new Error('render worker error event')); };
+        this._renderWorker = w;
+      } catch (_) {
+        this._renderWorker = null;
+      }
+      return this._renderWorker;
+    }
+
+    _failRenderWorker(err) {
+      const w = this._renderWorker;
+      this._renderWorker = null; // 永久回退（不再重建）
+      if (this._renderWorkerPending) {
+        const pending = Array.from(this._renderWorkerPending.values());
+        this._renderWorkerPending.clear();
+        for (const p of pending) p.reject(err || new Error('render worker failed'));
+      }
+      try { if (w && typeof w.terminate === 'function') w.terminate(); } catch (_) {}
+    }
+
+    _renderMarkdownOffMainThread(content, options) {
+      const worker = this._getRenderWorker();
+      if (!worker) return Promise.resolve(UnifiedRenderer.renderMarkdown(content, options));
+      return new Promise((resolve, reject) => {
+        const id = ++this._renderWorkerSeq;
+        this._renderWorkerPending.set(id, { resolve, reject });
+        try {
+          worker.postMessage({ id, content, options });
+        } catch (e) {
+          this._renderWorkerPending.delete(id);
+          this._failRenderWorker(e);
+          try { resolve(UnifiedRenderer.renderMarkdown(content, options)); } catch (e2) { reject(e2); }
+        }
+      });
+    }
+
     async render(suppressLoading = false, contentIn) {
       // 防御：若被勾选抑制标记触发（应已被 debounceUpdatePreview 拦截），直接轻量返回，杜绝全量重渲染
       if (this.app._suppressNextPreviewRerender) {
@@ -202,12 +258,25 @@
           // 过代即刻退出：快速连点标签时，旧代际不必再执行耗时的同步 renderMarkdown
           if (gen !== this.app._renderGeneration) return;
           // equationNumbering：'section' 时公式按章节编号（2.1），否则全文连续编号（默认）。
-          html = UnifiedRenderer.renderMarkdown(renderContent, {
+          const __renderOpts = {
             softBreaks: this.app.settings.softBreaks,
             tabSize: this.app.settings.tabSize,
             extendedSyntax: this.app.settings.extendedSyntax,
             equationNumbering: this.app.settings.equationSectionNumbering ? 'section' : 'global',
-          });
+          };
+          // 中期优化：解析/转 HTML 放到后台 Worker（浏览器/WebView 环境）；测试与 Worker 不可用时走同步回退。
+          const __worker = this._getRenderWorker();
+          if (__worker) {
+            try {
+              html = await this._renderMarkdownOffMainThread(renderContent, __renderOpts);
+            } catch (e) {
+              console.warn('[preview] Worker 渲染失败，回退主线程渲染:', e);
+              html = UnifiedRenderer.renderMarkdown(renderContent, __renderOpts);
+            }
+          } else {
+            html = UnifiedRenderer.renderMarkdown(renderContent, __renderOpts);
+          }
+          if (gen !== this.app._renderGeneration) return;
           if (_tab) {
             let _sliceCache = this._previewCache.get(_tab);
             if (!_sliceCache) { _sliceCache = new Map(); this._previewCache.set(_tab, _sliceCache); }
@@ -231,6 +300,14 @@
           }
         }
         if (gen !== this.app._renderGeneration) return;
+
+        // Mermaid 懒加载（冷启动提速）：仅当本次 HTML 含 mermaid / PlantUML / D2 代码块时，
+        // 才在写入 DOM 之前等 mermaid 脚本就绪（保持同步占位/缓存复活逻辑不变，不闪源码）。
+        if (typeof PreviewPost !== 'undefined' && PreviewPost && typeof PreviewPost.ensureMermaidLoaded === 'function'
+            && /class="language-(?:mermaid|plantuml|puml|uml|pu|d2)[\s"]/.test(html)) {
+          try { await PreviewPost.ensureMermaidLoaded(); } catch (_) { /* 加载失败则按缺库早退，保留源码 */ }
+          if (gen !== this.app._renderGeneration) return;
+        }
 
         let finalHtml = html;
         if (tocHtml) {
