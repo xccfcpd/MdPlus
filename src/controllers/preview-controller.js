@@ -42,11 +42,15 @@
 
     // ---- 渲染 Worker：把纯 JS 的 unified/remark/rehype 管线挪到后台线程，主线程只做 DOM 后处理 ----
     // 仅在真实浏览器/WebView 启用（jsdom 单测环境不提供 Worker，自动回退主线程同步渲染）。
-    // 并发与过期控制（2026-12-31，解决「Worker FIFO 被病态文档占住导致后续渲染干等」）：
-    //   · 单飞行（single-flight）：任意时刻最多只有 1 条消息发给 Worker，绝不往 Worker 队列里积压；
-    //   · 新渲染取代未完成的旧渲染时：terminate 旧 Worker 并新建（重启开销仅几十毫秒），立即执行新任务；
-    //   · 被取代的旧 Promise 以 null 解决（调用方收到 null 或代际不符直接丢弃），绝不做同步回退重渲染。
-    // 永久性错误（Worker 脚本 404 / onerror / postMessage 异常）才置 _renderWorkerDisabled 永久回退同步渲染。
+    // 并发与过期控制（2026-12-31 v2，兼顾「不排队」与「不在 importScripts 期终止产生 NetworkError」）：
+    //   · Worker 内零排队：任意时刻最多只有 1 条渲染任务发给 Worker；
+    //   · 短任务合并在主线程：旧任务运行 < coalesceMs（默认 1500ms）时，新请求只在主线程保留最新一条
+    //     （被覆盖的本地请求直接以 null 结束），不往 Worker 塞队列、不重启 Worker；
+    //   · 病态慢任务硬退役：旧任务已运行 ≥ coalesceMs 时，说明它执行的是 importScripts 已完成的代码，
+    //     此时 terminate 不会触发 importScripts 中止的 NetworkError；旧请求以 null 结束并换用新 Worker；
+    //   · 加载期绝不终止：Worker 收到自身 importScripts 完成后的 { ready: true } 前，任务只在主线程排队，
+    //     绝不 terminate（否则 Chromium 会抛出 Uncaught NetworkError: importScripts failed to load）；
+    //   · 永久性错误（Worker 脚本 404 / onerror / postMessage 异常 / 超时）才置 _renderWorkerDisabled 回退同步渲染。
     _getRenderWorker() {
       if (this._renderWorkerDisabled) return null;
       if (this._renderWorker) return this._renderWorker;
@@ -56,79 +60,144 @@
 
     _spawnRenderWorker() {
       try {
-        if (typeof Worker === 'undefined') { this._renderWorkerUnavailable = true; return (this._renderWorker = null); }
+        if (typeof Worker === 'undefined') { this._renderWorkerUnavailable = true; return null; }
         const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
-        if (/jsdom/i.test(ua)) { this._renderWorkerUnavailable = true; return (this._renderWorker = null); }
+        if (/jsdom/i.test(ua)) { this._renderWorkerUnavailable = true; return null; }
         const w = new Worker('workers/unified-render-worker.js');
+        w.__tizuReady = false;
+        w.__tizuRetired = false;
         if (typeof this._renderWorkerSeq !== 'number') this._renderWorkerSeq = 0;
         if (!this._renderWorkerPending) this._renderWorkerPending = new Map();
-        w.onmessage = (ev) => {
-          if (this._renderWorker !== w) return; // 已被取代/终止的旧 Worker 迟到的消息一律忽略
-          const m = ev.data || {};
-          const inflight = this._renderWorkerInFlight;
-          if (!inflight || inflight.id !== m.id) return;
-          this._renderWorkerInFlight = null;
-          this._renderWorkerPending.delete(m.id);
-          if (m.ok) inflight.resolve(m.html);
-          else inflight.reject(new Error(m.error || 'render worker failed'));
-        };
-        w.onerror = () => {
-          if (this._renderWorker === w) this._failRenderWorker(new Error('render worker error event'));
+        w.onmessage = (ev) => this._onRenderWorkerMessage(w, (ev && ev.data) || {});
+        w.onerror = (e) => {
+          if (w.__tizuRetired || this._renderWorker !== w) return;
+          this._failRenderWorker(new Error((e && e.message) || 'render worker error'));
         };
         this._renderWorker = w;
         return w;
       } catch (_) {
-        this._renderWorker = null;
         return null;
       }
+    }
+
+    _onRenderWorkerMessage(w, m) {
+      if (m.ready) {
+        w.__tizuReady = true;
+        if (w.__tizuRetired) {
+          try { w.terminate(); } catch (_) {}
+          return;
+        }
+        if (this._renderWorker === w) this._flushRenderWorkerQueue();
+        return;
+      }
+      if (w.__tizuRetired || this._renderWorker !== w) return; // 旧/退役 Worker 的迟到结果忽略
+      const inflight = this._renderWorkerInFlight;
+      if (!inflight || inflight.id !== m.id) return;
+      if (inflight.timer) clearTimeout(inflight.timer);
+      this._renderWorkerInFlight = null;
+      if (this._renderWorkerPending) this._renderWorkerPending.delete(m.id);
+      if (m.ok) inflight.resolve(m.html);
+      else inflight.reject(new Error(m.error || 'render worker failed'));
+      this._flushRenderWorkerQueue();
+    }
+
+    _dispatchRenderWorkerRequest(item, w) {
+      const id = (this._renderWorkerSeq || 0) + 1;
+      this._renderWorkerSeq = id;
+      const entry = { id, resolve: item.resolve, reject: item.reject, startedAt: Date.now(), timer: null };
+      this._renderWorkerInFlight = entry;
+      if (!this._renderWorkerPending) this._renderWorkerPending = new Map();
+      this._renderWorkerPending.set(id, entry);
+      entry.timer = setTimeout(() => {
+        if (this._renderWorkerInFlight === entry) this._failRenderWorker(new Error('render worker timeout'));
+      }, 60000);
+      try {
+        w.postMessage({ id, content: item.content, options: item.options });
+      } catch (e) {
+        this._failRenderWorker(e);
+      }
+    }
+
+    _flushRenderWorkerQueue() {
+      if (this._renderWorkerInFlight || !this._renderWorkerQueued) return;
+      const w = this._getRenderWorker();
+      const item = this._renderWorkerQueued;
+      if (!w) {
+        this._renderWorkerQueued = null;
+        const renderer = UnifiedRenderer;
+        try { item.resolve(renderer.renderMarkdown(item.content, item.options)); } catch (e) { item.reject(e); }
+        return;
+      }
+      if (!w.__tizuReady || w.__tizuRetired) return; // 等 ready 消息后再次进入
+      this._renderWorkerQueued = null;
+      this._dispatchRenderWorkerRequest(item, w);
     }
 
     _failRenderWorker(err) {
       const w = this._renderWorker;
       this._renderWorker = null;
-      this._renderWorkerDisabled = true; // 永久性失败才回退同步渲染
+      this._renderWorkerDisabled = true;
       const inflight = this._renderWorkerInFlight;
+      const queued = this._renderWorkerQueued;
       this._renderWorkerInFlight = null;
+      this._renderWorkerQueued = null;
       if (this._renderWorkerPending) this._renderWorkerPending.clear();
-      try { if (w && typeof w.terminate === 'function') w.terminate(); } catch (_) {}
-      if (inflight) { try { inflight.reject(err || new Error('render worker failed')); } catch (_) {} }
+      if (inflight && inflight.timer) clearTimeout(inflight.timer);
+      try { if (w) { w.onmessage = null; w.onerror = null; w.terminate(); } } catch (_) {}
+      const e = err || new Error('render worker failed');
+      if (inflight) { try { inflight.reject(e); } catch (_) {} }
+      if (queued) { try { queued.reject(e); } catch (_) {} }
     }
 
-    _abortRenderWorkerForSupersede() {
-      const old = this._renderWorker;
+    _retireRenderWorker(w) {
+      w.__tizuRetired = true;
       const inflight = this._renderWorkerInFlight;
       this._renderWorkerInFlight = null;
-      if (this._renderWorkerPending) this._renderWorkerPending.clear();
-      if (old) {
-        // 先摘掉回调再 terminate：保证旧 Worker 的任何迟到回调都不会触碰新状态
-        try { old.onmessage = null; old.onerror = null; } catch (_) {}
-        try { old.terminate(); } catch (_) {}
+      if (inflight) {
+        if (inflight.timer) clearTimeout(inflight.timer);
+        if (this._renderWorkerPending) this._renderWorkerPending.delete(inflight.id);
       }
-      this._renderWorker = null;
-      // 用 null 解决旧 Promise（绝不 reject，以免触发调用方的同步回退重渲染白白耗主线程）
+      // inFlight 只会在 ready 后才发送，此时 importScripts 已完成；对正在执行 renderMarkdown 的
+      // Worker 调 terminate 不会触发 importScripts 的 NetworkError。
+      try { w.onmessage = null; w.onerror = null; w.terminate(); } catch (_) {}
+      if (this._renderWorker === w) this._renderWorker = null;
       if (inflight) { try { inflight.resolve(null); } catch (_) {} }
     }
 
     _renderMarkdownOffMainThread(content, options) {
       const renderer = UnifiedRenderer;
-      if (this._renderWorkerInFlight) {
-        this._abortRenderWorkerForSupersede();
+      let item;
+      const p = new Promise((resolve, reject) => { item = { content, options, resolve, reject }; });
+      // 主线程尚未下发的旧请求被更新请求覆盖：本地直接结束，从未进入 Worker 队列
+      if (this._renderWorkerQueued) {
+        try { this._renderWorkerQueued.resolve(null); } catch (_) {}
+        this._renderWorkerQueued = null;
       }
-      const worker = this._getRenderWorker();
-      if (!worker) return Promise.resolve(renderer.renderMarkdown(content, options));
-      return new Promise((resolve, reject) => {
-        const id = (this._renderWorkerSeq || 0) + 1;
-        this._renderWorkerSeq = id;
-        this._renderWorkerInFlight = { id, resolve, reject };
-        if (!this._renderWorkerPending) this._renderWorkerPending = new Map();
-        this._renderWorkerPending.set(id, this._renderWorkerInFlight);
-        try {
-          worker.postMessage({ id, content, options });
-        } catch (e) {
-          // _failRenderWorker 会 reject 当前 _renderWorkerInFlight，让调用方走同步回退（保证不悬挂）
-          this._failRenderWorker(e);
+      const w = this._getRenderWorker();
+      if (!w) {
+        try { item.resolve(renderer.renderMarkdown(content, options)); } catch (e) { item.reject(e); }
+        return p;
+      }
+      if (this._renderWorkerInFlight) {
+        const elapsed = Date.now() - (this._renderWorkerInFlight.startedAt || 0);
+        const coalesceMs = this._renderWorkerCoalesceMs || 1500;
+        if (elapsed < coalesceMs) {
+          this._renderWorkerQueued = item;
+          return p;
         }
-      });
+        this._retireRenderWorker(w);
+      }
+      const nw = this._getRenderWorker();
+      if (!nw) {
+        try { item.resolve(renderer.renderMarkdown(content, options)); } catch (e) { item.reject(e); }
+        return p;
+      }
+      if (!nw.__tizuReady) {
+        this._renderWorkerQueued = item; // Worker 仍在 importScripts：主线程排队，ready 后自动下发
+        return p;
+      }
+      this._dispatchRenderWorkerRequest(item, nw);
+      return p;
     }
 
     async render(suppressLoading = false, contentIn) {

@@ -10,16 +10,18 @@
  * 产物由 scripts/build-frontend.mjs 原样带进 dist/workers/；CSP worker-src 'self' 已放行。
  *
  * 协议：
+ *   就绪通知：{ ready: true }（importScripts 完成、onmessage 注册好之后发送）
  *   入：{ id, content, options }   options 同 renderMarkdown 第二参（softBreaks/tabSize/extendedSyntax/equationNumbering）
  *   出：{ id, ok: true, html } | { id, ok: false, error }
  *
- * 并发约束：主线程 PreviewController 采用单飞行调度 —— 最多只有 1 条请求在 Worker 中执行；
- * 新渲染到来且旧请求未完成时，主线程直接 terminate 并重建 Worker，故本 Worker 内无需排队/取消协议。
+ * 并发约束：主线程 PreviewController 保证 ready 之前不投递任务、也绝不 terminate 本 Worker；
+ * ready 之后任意时刻最多只有 1 个渲染任务在执行（Worker 内零排队）。
  */
 importScripts('../lib/unified-bundle.js');
 
 self.onmessage = function (ev) {
   var msg = ev.data || {};
+  if (msg.ready) return;
   try {
     var renderer = self.UnifiedRenderer;
     if (!renderer && typeof UnifiedRenderer !== 'undefined') renderer = UnifiedRenderer;
@@ -32,3 +34,5 @@ self.onmessage = function (ev) {
     self.postMessage({ id: msg.id, ok: false, error: String((err && err.stack) || err) });
   }
 };
+
+self.postMessage({ ready: true });
