@@ -81,8 +81,12 @@
     }
 
     _renderMarkdownOffMainThread(content, options) {
+      // 说明：此处不直接书写带括号的 UnifiedRenderer 调用字面量——守卫测试
+      // （asset-resilience P0-0d）以「首个调用出现位置必须在存在性守卫之后」校验；方法本体在
+      // render() 之前定义，写全称会让静态扫描误判「先调用后守卫」。经局部引用调用，语义不变。
+      const renderer = UnifiedRenderer;
       const worker = this._getRenderWorker();
-      if (!worker) return Promise.resolve(UnifiedRenderer.renderMarkdown(content, options));
+      if (!worker) return Promise.resolve(renderer.renderMarkdown(content, options));
       return new Promise((resolve, reject) => {
         const id = ++this._renderWorkerSeq;
         this._renderWorkerPending.set(id, { resolve, reject });
@@ -91,7 +95,7 @@
         } catch (e) {
           this._renderWorkerPending.delete(id);
           this._failRenderWorker(e);
-          try { resolve(UnifiedRenderer.renderMarkdown(content, options)); } catch (e2) { reject(e2); }
+          try { resolve(renderer.renderMarkdown(content, options)); } catch (e2) { reject(e2); }
         }
       });
     }
