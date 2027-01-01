@@ -186,9 +186,13 @@
               // 源文件含无法解码字节：拦截，避免关窗保存把替换字符写回覆盖原文件。
               const loss = this._encodingLossBlockReason(tab.filePath);
               if (loss) { this.showToast(loss, 'warning'); return; }
+              if (tab.filePath && tab.content !== tab.savedContent && typeof this.saveSnapshotFor === 'function') {
+                await this.saveSnapshotFor(tab.filePath, tab.savedContent);
+              }
               await TauriApi.writeFile(this.fileSaveArgs(tab.filePath, tab.content));
               tab.savedContent = tab.content;
               await this.refreshFileMeta(tab);
+              if (this.scheduleAutoSaveDraft) this.scheduleAutoSaveDraft();
               this.setStatus(`${this.t('saved')}: ${tab.filePath}`);
             } catch (error) {
               this._reportSaveError(error, tab.filePath);
@@ -226,6 +230,7 @@
           this.updatePreview();
         }
         this.saveSession();
+        if (this.scheduleAutoSaveDraft) this.scheduleAutoSaveDraft();
       },
       // ---- 标签页拖拽排序 ----
       reorderTab(from, to) {

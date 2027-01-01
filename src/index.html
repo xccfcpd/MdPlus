@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="lib/codemirror/codemirror.css">
   <link rel="stylesheet" href="lib/codemirror/theme/material-darker.css">
   <link rel="stylesheet" href="lib/codemirror/addon/dialog/dialog.css">
+  <link rel="stylesheet" href="lib/codemirror/addon/hint/show-hint.css">
   <link rel="stylesheet" href="lib/highlight.js/github.min.css" id="highlight-theme">
     <link rel="stylesheet" href="lib/katex/katex.min.css">
   <!-- P0-1 全局错误兜底：在首个业务脚本之前注册。
@@ -166,9 +167,13 @@
                   <polyline points="23 4 23 10 17 10"/>
                   <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
                 </svg>
-                <span>重新加载</span>
-                <span class="shortcut">Ctrl+R</span>
-              </div>
+              <span>重新加载</span>
+              <span class="shortcut">Ctrl+R</span>
+            </div>
+            <div class="dropdown-item" id="btn-local-history">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+              <span>本地历史版本…</span>
+            </div>
               <div class="dropdown-separator"></div>
               <div class="dropdown-item" id="btn-export-html">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
@@ -343,6 +348,22 @@
               <div class="dropdown-item" data-action="insert-admonition-collapsible"><span>Admonition 折叠</span><span class="shortcut"></span></div>
             </div>
           </div>
+          <div class="fmt-dropdown">
+            <button class="fmt-btn fmt-dropdown-trigger" title="公式符号" data-i18n="mathTools"><span class="lbl">公式</span> <svg class="dropdown-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+            <div class="dropdown-menu fmt-menu">
+              <div class="dropdown-item" data-action="open-math-symbols"><span>公式符号面板…</span></div>
+              <div class="dropdown-item" data-action="insert-math-frac"><span>分数 \frac</span></div>
+              <div class="dropdown-item" data-action="insert-math-sqrt"><span>根式 \sqrt</span></div>
+              <div class="dropdown-item" data-action="insert-math-sup"><span>上标 x^{2}</span></div>
+              <div class="dropdown-item" data-action="insert-math-sub"><span>下标 x_{1}</span></div>
+              <div class="dropdown-item" data-action="insert-math-sum"><span>求和 / 积分</span></div>
+              <div class="dropdown-item" data-action="insert-math-matrix"><span>矩阵</span></div>
+              <div class="dropdown-item" data-action="insert-math-cases"><span>分段函数</span></div>
+              <div class="dropdown-item" data-action="insert-math-aligned"><span>多行对齐</span></div>
+              <div class="dropdown-item" data-action="insert-math-ket"><span>狄拉克符号</span></div>
+            </div>
+          </div>
+          <button class="fmt-btn fmt-dropdown-trigger" title="插入化学结构模板" data-action="open-chem-templates" data-i18n="chemStructures"><span class="lbl">化学结构</span></button>
         </div>
         <button class="fmt-btn fmt-collapse-toggle" id="fmt-collapse" title="折叠/展开工具栏">
           <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
@@ -493,6 +514,17 @@
                   <path d="m18 15-6-6-6 6"/>
                 </svg>
               </button>
+              <!-- 公式诊断入口与面板（modules/math-input.js 控制；不在 #preview 内，导出不会带入） -->
+              <button id="math-diagnostics-btn" class="math-diagnostics-btn hidden" type="button" title="公式诊断" data-i18n="mathDiagnosticsTitle">
+                <span class="math-diag-icon">⚠</span><span class="lbl">公式诊断</span><span id="math-diagnostics-count" class="math-diag-count">0</span>
+              </button>
+              <div id="math-diagnostics-panel" class="math-diagnostics-panel hidden" role="region" aria-label="公式诊断">
+                <div class="math-diag-header" data-i18n="mathDiagnosticsTitle">
+                  <span class="lbl">公式诊断</span>
+                  <button id="math-diagnostics-close" class="math-tools-close" type="button" title="关闭">&times;</button>
+                </div>
+                <div id="math-diagnostics-list" class="math-diag-list"></div>
+              </div>
             </div>
           </div>
         </div>
@@ -513,6 +545,51 @@
     </footer>
   </div>
 
+  <!-- 公式符号面板（内容由 modules/math-input.js 生成） -->
+  <div id="math-symbol-dialog" class="dialog-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="math-symbol-title">
+    <div class="dialog math-tools-dialog">
+      <div class="dialog-header math-tools-header">
+        <h3 id="math-symbol-title"><span class="lbl" data-i18n="mathSymbolsTitle">公式符号</span></h3>
+        <button id="math-symbol-close" class="math-tools-close" type="button" title="关闭">&times;</button>
+      </div>
+      <div class="math-tools-hint"><span class="lbl" data-i18n="mathToolsHint">点击插入到光标处；已选中文字时自动套入模板；光标已在 $...$ 内时只插入命令本身，否则自动补 $ 定界符</span></div>
+      <div class="math-tools-body" id="math-symbol-body"></div>
+      <div class="dialog-resize-handle" aria-hidden="true"></div>
+    </div>
+  </div>
+  <!-- 化学结构模板面板 -->
+  <div id="chem-template-dialog" class="dialog-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="chem-template-title">
+    <div class="dialog math-tools-dialog">
+      <div class="dialog-header math-tools-header">
+        <h3 id="chem-template-title"><span class="lbl" data-i18n="chemTemplatesTitle">化学结构模板</span></h3>
+        <button id="chem-template-close" class="math-tools-close" type="button" title="关闭">&times;</button>
+      </div>
+      <div class="math-tools-body" id="chem-template-body"></div>
+      <div class="dialog-resize-handle" aria-hidden="true"></div>
+    </div>
+  </div>
+
+  <!-- 本地历史版本对话框（recovery.js 动态填充列表与预览） -->
+  <div id="history-dialog" class="dialog-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="history-title">
+    <div class="dialog history-dialog">
+      <div class="dialog-header math-tools-header">
+        <h3 id="history-title">本地历史版本</h3>
+        <button id="history-close" class="math-tools-close" type="button" title="关闭">&times;</button>
+      </div>
+      <div class="history-file-name" id="history-file-name"></div>
+      <div class="history-body">
+        <div class="history-list" id="history-list"></div>
+        <pre class="history-preview" id="history-preview"></pre>
+      </div>
+      <div class="history-footer">
+        <span class="history-hint">点击左侧版本可预览；恢复只改编辑器内容，不会立即覆盖磁盘文件（需按 Ctrl+S 保存）</span>
+        <button id="history-cancel" class="dialog-btn" type="button">关闭</button>
+        <button id="history-restore" class="dialog-btn dialog-btn-primary" type="button" disabled>恢复此版本</button>
+      </div>
+      <div class="dialog-resize-handle" aria-hidden="true"></div>
+    </div>
+  </div>
+
   <script src="lib/codemirror/codemirror.js"></script>
   <script src="lib/codemirror/mode/markdown/markdown.js"></script>
   <script src="lib/codemirror/mode/gfm/gfm.js"></script>
@@ -531,6 +608,7 @@
   <script src="lib/codemirror/addon/edit/matchbrackets.js"></script>
   <script src="lib/codemirror/addon/search/search.js"></script>
   <script src="lib/codemirror/addon/search/searchcursor.js"></script>
+  <script src="lib/codemirror/addon/hint/show-hint.js"></script>
   <script src="lib/codemirror/addon/search/jump-to-line.js"></script>
   <script src="lib/codemirror/addon/dialog/dialog.js"></script>
   <script src="lib/codemirror/addon/selection/active-line.js"></script>
@@ -1122,6 +1200,38 @@
             </p>
           </div>
           <div class="settings-row">
+            <label><span class="lbl" data-i18n="latexDelimiters">兼容 \(...\) / \[...\] 公式定界符</span></label>
+            <label class="toggle"><input type="checkbox" id="set-latex-delimiters"><span class="toggle-slider"></span></label>
+            <p class="form-hint">
+              <svg class="hint-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></svg>
+              <span class="hint-text lbl" data-i18n="latexDelimitersHint">开启后，从 Typora/MathJax/Overleaf 粘贴的 \(...\)（行内）与 \[...\]（块级）公式也能正常渲染。默认关闭，因为 CommonMark 中它们表示字面括号（如文献引用 \[J/OL\]）。</span>
+            </p>
+          </div>
+          <div class="settings-row">
+            <label><span class="lbl" data-i18n="mathMacros">全局 LaTeX 宏定义（导言区）</span></label>
+            <textarea id="set-math-macros" class="settings-textarea" rows="3" spellcheck="false" placeholder="\newcommand{\R}{\mathbb{R}}"></textarea>
+            <p class="form-hint">
+              <svg class="hint-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></svg>
+              <span class="hint-text lbl" data-i18n="mathMacrosHint">每行一个 \newcommand{\宏名}{定义}（也支持 \def），对所有公式生效。内置已预置物理宏：\dv \pdv \abs \norm \vb \va \grad \curl \Tr \order \ketbra \eval 等（\div 仍为除号，散度请写 \nabla\cdot）。</span>
+            </p>
+          </div>
+          <div class="settings-row">
+            <label><span class="lbl" data-i18n="autoSaveDrafts">自动保存草稿（崩溃恢复）</span></label>
+            <label class="toggle"><input type="checkbox" id="set-auto-save" checked><span class="toggle-slider"></span></label>
+            <p class="form-hint">
+              <svg class="hint-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></svg>
+              <span class="hint-text lbl" data-i18n="autoSaveDraftsHint">编辑未保存的文档（含未命名标签）时定期把草稿写入应用数据目录；异常退出后再次启动会提示恢复。</span>
+            </p>
+          </div>
+          <div class="settings-row">
+            <label><span class="lbl" data-i18n="snapshotOnSave">保存前保留本地历史快照</span></label>
+            <label class="toggle"><input type="checkbox" id="set-snapshot-on-save" checked><span class="toggle-slider"></span></label>
+            <p class="form-hint">
+              <svg class="hint-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" /><path d="M14 2v5a1 1 0 0 0 1 1h5" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></svg>
+              <span class="hint-text lbl" data-i18n="snapshotOnSaveHint">每次覆盖保存已有文件前，把旧版本存入应用数据目录（每个文件保留最近 20 份），可通过「文件 → 本地历史版本…」回看与恢复。</span>
+            </p>
+          </div>
+          <div class="settings-row">
             <label>关闭窗口时</label>
             <div id="set-close-action"></div>
           </div>
@@ -1473,6 +1583,8 @@
 <script src="modules/format.js"></script>
 <script src="modules/context-menu.js"></script>
 <script src="modules/slash.js"></script>
+<script src="modules/math-input.js"></script>
+<script src="modules/recovery.js"></script>
 <script src="modules/lifecycle.js"></script>
 <script src="modules/ime-anchor.js"></script>
 <script src="modules/toolbar.js"></script>

@@ -174,6 +174,8 @@
                 cm.indentSelection('add');
                 return;
               }
+              // LaTeX 片段展开（\frac / \sqrt / \ce / \SI ... + Tab）：命中则替换为模板并定位光标
+              if (this._tryExpandLatexSnippet && this._tryExpandLatexSnippet(cm)) return;
               // 列表/引用行无选区：缩进整行形成子级（支持多级列表层级调整）
               const lineText = cm.getLine(cm.getCursor().line);
               if (LIST_LINE_RE.test(lineText)) {

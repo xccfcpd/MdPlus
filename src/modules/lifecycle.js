@@ -40,6 +40,7 @@
               this._syncEditorModeFor(this.activeTab);
               this.updateTabBar();
               this.updatePreview();
+              if (this.clearAutoSaveDraft) { try { await this.clearAutoSaveDraft(); } catch (_) {} }
             }
           }
           // 2. 先解析关闭行为：只有真正退出（quit）才按「退出时关闭所有标签」处理会话；
@@ -53,6 +54,8 @@
             } else {
               this.saveSession();
             }
+            // 正常退出：未保存内容已由上面的保存/丢弃流程处理完毕，清理草稿避免下次启动误报崩溃恢复
+            if (this.clearAutoSaveDraft) { try { await this.clearAutoSaveDraft(); } catch (_) {} }
             await TauriApi.quitApp();
           } else {
             // 3b. 非退出（如最小化到托盘）：不清空会话，保存后隐藏窗口

@@ -463,6 +463,8 @@
           if (key) {
             const lbl = el.querySelector('.lbl');
             if (lbl) lbl.textContent = t(key);
+            // 元素自身即 .lbl（如设置项标签 / 弹窗标题 / 提示文本）时直接替换自身文本
+            else if (el.classList && el.classList.contains('lbl')) el.textContent = t(key);
           }
         });
   

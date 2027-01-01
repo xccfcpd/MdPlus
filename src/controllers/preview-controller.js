@@ -96,7 +96,7 @@
       if (inflight.timer) clearTimeout(inflight.timer);
       this._renderWorkerInFlight = null;
       if (this._renderWorkerPending) this._renderWorkerPending.delete(m.id);
-      if (m.ok) inflight.resolve(m.html);
+      if (m.ok) { this._lastWorkerWarnings = Array.isArray(m.warnings) ? m.warnings : []; inflight.resolve(m.html); }
       else inflight.reject(new Error(m.error || 'render worker failed'));
       this._flushRenderWorkerQueue();
     }
@@ -209,6 +209,7 @@
         return;
       }
     const gen = ++this.app._renderGeneration;
+    let __eqWarnings = [];
     // contentIn：调用方已知编辑器内容时传入，省掉本函数内部一次 O(N) 的 cm.getValue()
     // （切标签 / 防抖键入都会走到这里）。只接受字符串，其余一律回退为自行读取。
     const _contentIn = (typeof contentIn === 'string') ? contentIn : null;
@@ -220,6 +221,7 @@
     // 未放行 asset: 协议，直接用会被 WebView 拦截导致「图片打不开」。因此统一走
     // fetchImageAsBase64 拿 base64 data URI（与 markdown 内嵌图片一致，data: 已被 CSP 放行）。
     if (_tabKind === 'image') {
+      if (typeof this.app.updateMathDiagnostics === 'function') this.app.updateMathDiagnostics('', []);
       this.app.preview.style.position = '';
       this.app.preview.style.padding = '';
       const imgPath = _tab.filePath || '';
@@ -346,6 +348,7 @@
           this.app.settings.tabSize,
           this.app.settings.extendedSyntax,
           this.app.settings.equationSectionNumbering ? 'section' : 'global',
+          this.app.settings.latexDelimiters ? 'texdelim' : 'dollar',
         ].join('|');
         const _cacheKey = _renderSig + ' ' + renderContent;
         // 二级缓存：tab → (切片键 → HTML)。命中即把它提到最新（Map 迭代序 = 插入序，即 LRU）。
@@ -356,6 +359,7 @@
         let html;
         if (_cached != null) {
           html = _cached;
+          __eqWarnings = (this._eqWarningsByKey && this._eqWarningsByKey.get(_cacheKey)) || [];
           _tabCache.delete(_cacheKey);
           _tabCache.set(_cacheKey, _cached);
         } else {
@@ -367,23 +371,33 @@
             tabSize: this.app.settings.tabSize,
             extendedSyntax: this.app.settings.extendedSyntax,
             equationNumbering: this.app.settings.equationSectionNumbering ? 'section' : 'global',
+            latexDelimiters: this.app.settings.latexDelimiters === true,
           };
           // 中期优化：解析/转 HTML 放到后台 Worker（浏览器/WebView 环境）；测试与 Worker 不可用时走同步回退。
           const __worker = this._getRenderWorker();
+          const __getWarnings = () => (typeof UnifiedRenderer.getEquationWarnings === 'function')
+            ? UnifiedRenderer.getEquationWarnings() : [];
           if (__worker) {
             try {
+              this._lastWorkerWarnings = [];
               html = await this._renderMarkdownOffMainThread(renderContent, __renderOpts);
               // 被更新一代取代的旧 Worker 请求以 null 结束：直接退出（finally 会清理 loading），
               // 绝不触碰 DOM，也不退回主线程把旧内容再渲染一遍。
               if (html == null || gen !== this.app._renderGeneration) return;
+              __eqWarnings = Array.isArray(this._lastWorkerWarnings) ? this._lastWorkerWarnings : [];
             } catch (e) {
               console.warn('[preview] Worker 渲染失败，回退主线程渲染:', e);
               html = UnifiedRenderer.renderMarkdown(renderContent, __renderOpts);
+              __eqWarnings = __getWarnings();
             }
           } else {
             html = UnifiedRenderer.renderMarkdown(renderContent, __renderOpts);
+            __eqWarnings = __getWarnings();
           }
           if (gen !== this.app._renderGeneration) return;
+          if (!this._eqWarningsByKey) this._eqWarningsByKey = new Map();
+          this._eqWarningsByKey.set(_cacheKey, __eqWarnings);
+          while (this._eqWarningsByKey.size > 20) this._eqWarningsByKey.delete(this._eqWarningsByKey.keys().next().value);
           if (_tab) {
             let _sliceCache = this._previewCache.get(_tab);
             if (!_sliceCache) { _sliceCache = new Map(); this._previewCache.set(_tab, _sliceCache); }
@@ -498,6 +512,7 @@
           escapeAttr: (s) => this.app.escapeAttr(s),
           headingToId: (s) => this.app.headingToId(s),
           mermaidCache: this.app._mermaidCache,
+          mathMacros: this.app.settings.mathMacros || '',
           // 供各后处理器做「本次有没有活可干」的子串预判（见 preview-post.js 的 opts.html 守卫）
           html: finalHtml,
         };
@@ -555,6 +570,14 @@
         // 内容守卫：无脚注引用时跳过整棵 DOM 的 .footnote-ref / .footnote-backref 查询（2026-09-26）
         if (hasFootnote) { try { this.app.processFootnotes(); } catch (e) { console.warn('[preview] Footnotes error:', e); } }
         if (hasHeading) { try { PreviewPost.processHeadings(this.app.preview, postOpts); } catch (e) { console.warn('[preview] Headings error:', e); } }
+
+        // 公式诊断（未识别命令 / 解析错误 / 未配对 $$ / 公式引用警告）：放在数学与标题后处理之后、
+        // 图表与图片异步渲染之前——数学 DOM 此时已定型，先让诊断按钮/面板刷新出来（同步，无额外等待）。
+        try {
+          if (typeof this.app.updateMathDiagnostics === 'function') {
+            this.app.updateMathDiagnostics(content, __eqWarnings);
+          }
+        } catch (e) { console.warn('[preview] Math diagnostics error:', e); }
 
         // 图表渲染（Mermaid + 原生引擎）**立刻启动**，与下面的图片内联并行：
         // 命中缓存的图已在同步阶段复原，这里只渲染没缓存过的；await 放在图片内联之后。

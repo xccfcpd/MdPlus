@@ -175,6 +175,122 @@ function protectUnpairedDollar(text) {
   }
   return out;
 }
+// ===== 物理宏兼容层 + 全局自定义宏（KaTeX macros）=====
+// KaTeX 不支持 physics/braket 宏包里的简写命令，但支持用户级宏映射（macros 选项）。
+// 这里预定义常用物理简写；注意不要重定义 `\div`（KaTeX 内置除号，数学里仍大量使用）。
+// 可选参数（如 \dv[2]{y}{x} 的阶数）受 KaTeX 宏机制限制不支持，请写标准 \frac 形式。
+const PHYSICS_MACROS = {
+  '\\dv': '\\frac{\\mathrm{d}#1}{\\mathrm{d}#2}',
+  '\\pdv': '\\frac{\\partial #1}{\\partial #2}',
+  '\\fdv': '\\frac{\\delta #1}{\\delta #2}',
+  '\\abs': '\\left|#1\\right|',
+  '\\norm': '\\left\\|#1\\right\\|',
+  '\\vb': '\\mathbf{#1}',
+  '\\va': '\\vec{#1}',
+  '\\grad': '\\nabla',
+  '\\curl': '\\nabla\\times',
+  '\\Tr': '\\operatorname{Tr}',
+  '\\tr': '\\operatorname{tr}',
+  '\\rank': '\\operatorname{rank}',
+  '\\sinc': '\\operatorname{sinc}',
+  '\\order': '\\mathcal{O}\\left(#1\\right)',
+  '\\ketbra': '\\ket{#1}\\bra{#2}',
+  '\\eval': '\\left.#1\\right|',
+};
+
+// 解析用户设置的全局宏（导言区）文本：支持 \newcommand{\name}{body} / \newcommand\name{body}
+// / \renewcommand / \def。支持参数占位 #1..#9（KaTeX macros 语法一致）；
+// 带可选默认参数 [n][default] 的定义跳过不注册（避免静默行为错误）。
+function parseUserMacros(src) {
+  const out = {};
+  const text = String(src == null ? '' : src);
+  if (!text.trim()) return out;
+  const cmdRe = /\\(?:newcommand|renewcommand|providecommand|def|gdef)\b/g;
+  let m;
+  let count = 0;
+  while ((m = cmdRe.exec(text)) !== null && count < 200) {
+    const isDef = m[0].indexOf('def') !== -1;
+    let i = m.index + m[0].length;
+    const skipWs = () => { while (i < text.length && /\s/.test(text[i])) i++; };
+    skipWs();
+    // 宏名：{\name} 或 \name
+    let name = '';
+    if (text[i] === '{') {
+      const end = text.indexOf('}', i + 1);
+      if (end < 0) continue;
+      name = text.slice(i + 1, end).trim();
+      i = end + 1;
+    } else {
+      const nm = /^\\([A-Za-z]+)/.exec(text.slice(i));
+      if (!nm) continue;
+      name = nm[0];
+      i += nm[0].length;
+    }
+    if (!/^\\[A-Za-z]+$/.test(name)) continue;
+    skipWs();
+    // 可选参数个数 [n]；若接着还有 [default] 则跳过此定义（KaTeX macros 不支持可选默认值）
+    let argSpec = '';
+    if (text[i] === '[') {
+      const end = text.indexOf(']', i + 1);
+      if (end > i) {
+        argSpec = text.slice(i + 1, end).trim();
+        i = end + 1;
+        skipWs();
+        if (text[i] === '[') {
+          // 跳过带默认值的可选参数定义：前进到定义体之后，避免后续误解析
+          const end2 = text.indexOf(']', i + 1);
+          if (end2 > i) i = end2 + 1;
+          skipWs();
+          if (text[i] === '{') {
+            let depth = 0;
+            for (let k = i; k < text.length; k++) {
+              if (text[k] === '{') depth++;
+              else if (text[k] === '}') { depth--; if (depth === 0) { i = k + 1; break; } }
+            }
+          }
+          continue;
+        }
+      }
+    }
+    if (!isDef) {
+      // \newcommand 允许 `{\name}[n][default]{body}`：name 已经读成 \name；可选参数已处理
+      if (argSpec && !/^\d+$/.test(argSpec)) continue;
+    } else {
+      // \def\name#1#2{body}：跳过紧邻的 #n 参数声明
+      while (text[i] === '#') {
+        i++;
+        if (i < text.length) i++;
+      }
+      skipWs();
+    }
+    skipWs();
+    if (text[i] !== '{') continue;
+    // 读取配对花括号的宏体（支持嵌套与转义 \{ \}）
+    let depth = 0;
+    let bodyStart = i + 1;
+    let end = -1;
+    for (let k = i; k < text.length; k++) {
+      const c = text[k];
+      if (c === '\\' && (text[k + 1] === '{' || text[k + 1] === '}' || text[k + 1] === '\\')) { k++; continue; }
+      if (c === '{') depth++;
+      else if (c === '}') { depth--; if (depth === 0) { end = k; break; } }
+    }
+    if (end < 0) continue;
+    let body = text.slice(bodyStart, end);
+    if (body.length > 8000) continue;
+    if (isDef && argSpec) body = body;
+    out[name] = body;
+    count++;
+    i = end + 1;
+    cmdRe.lastIndex = i;
+  }
+  return out;
+}
+
+function buildMathMacros(userText) {
+  return Object.assign({}, PHYSICS_MACROS, parseUserMacros(userText));
+}
+
 function processMath(preview, opts) {
   if (typeof renderMathInElement === 'undefined') {
     if (typeof console !== 'undefined') console.warn('[math] renderMathInElement not loaded');
@@ -248,11 +364,12 @@ function processMath(preview, opts) {
       delimiters: [
         { left: '$$', right: '$$', display: true },
         { left: '$', right: '$', display: false },
-        // 注：`\(…\)` / `\[…\]` **不再列出** —— guardMathBlocks 有意不拦截它们（remark 会按转义
-        // 处理，渲染出来本就是字面括号），列在这里只是"看起来支持"的死配置（审计发现，2026-09-24）。
-        // 支持的定界符：`$…$`、`$$…$$` 与 ```math 围栏（见 guide）。
+        // 注：`\(…\)` / `\[…\]` 默认不列出（CommonMark 转义冲突）；开启「兼容 \(...\) / \[...\]」
+        // 设置后由 unified-renderer 先规范成 $...$ / $$...$$ 占位，仍走这里同一套定界符渲染。
       ],
       throwOnError: false,
+      // macros：内置物理简写（\dv/\pdv/\abs/\norm/\vb...）+ 用户在设置里写的全局 \newcommand
+      macros: buildMathMacros(opts && opts.mathMacros),
       // strict: 'ignore' —— KaTeX 默认 'warn'：公式里出现中文 / 未知符号时**逐字符**打一条警告
       // （实测 15 条，每条还拖着几十行栈；`$中文$` 在用户文档里很常见）。渲染结果与 'warn' 完全一致，
       // 只是不再刷控制台；真正的语法错误仍由 throwOnError:false 渲染成红色错误块，可视反馈不丢。
@@ -1049,6 +1166,7 @@ if (typeof window !== 'undefined' && typeof module === 'undefined') {
     convertMermaidSources, buildDiagramContainer, DIAGRAM_HTML_CACHEABLE,
     prepareDiagramPlaceholders, renderDiagramPlaceholders, rethemeNativeDiagrams,
     addCopyButtons, getRawCodeText,
+    PHYSICS_MACROS, parseUserMacros, buildMathMacros,
     ensureMermaidLoaded, setMermaidLoadTimeout, MERMAID_VENDOR_SRC,
   };
 }
@@ -1060,6 +1178,7 @@ if (typeof module !== 'undefined' && module.exports) {
     prepareDiagramPlaceholders, renderDiagramPlaceholders, rethemeNativeDiagrams,
     addCopyButtons, EMOJI_MAP,
     protectUnpairedDollar, getRawCodeText,
+    PHYSICS_MACROS, parseUserMacros, buildMathMacros,
     ensureMermaidLoaded, setMermaidLoadTimeout, MERMAID_VENDOR_SRC,
   };
 }

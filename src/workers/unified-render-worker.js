@@ -29,7 +29,8 @@ self.onmessage = function (ev) {
       throw new Error('UnifiedRenderer bundle not loaded in worker');
     }
     var html = renderer.renderMarkdown(msg.content, msg.options || {});
-    self.postMessage({ id: msg.id, ok: true, html: html });
+    var warnings = (typeof renderer.getEquationWarnings === 'function') ? renderer.getEquationWarnings() : [];
+    self.postMessage({ id: msg.id, ok: true, html: html, warnings: warnings });
   } catch (err) {
     self.postMessage({ id: msg.id, ok: false, error: String((err && err.stack) || err) });
   }

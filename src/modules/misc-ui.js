@@ -753,7 +753,10 @@
             return;
           }
           const { assetsDir, refPrefix } = this.getImageAssetPath();
-          const ext = file.type.split('/')[1] || 'png';
+          let ext = file.type.split('/')[1] || 'png';
+          // 剪贴板里的 SVG MIME 是 image/svg+xml → split('/')[1] 得到 'svg+xml'，
+          // 存成 .svg+xml 后 image-processor 的 mimeOf 只认 .svg 会按 PNG 解析导致裂图。
+          if (ext === 'svg+xml') ext = 'svg';
           const buf = await file.arrayBuffer();
           const bytes = new Uint8Array(buf);
           const info = await TauriApi.saveImageToAssets({ bytes: Array.from(bytes), ext, assetsDir });

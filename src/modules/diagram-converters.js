@@ -2076,13 +2076,87 @@
     return st;
   }
 
-  function tikzText(raw) {
+  // 节点文字解析为「普通 / 下标 / 上标」片段，支持化学结构式常用的 `CH_{3}`、`SO_{4}^{2-}`、
+  // `Fe^{3+}` 写法（也支持单字符 `_2` / `^+`）。旧实现把 `{}` 与 `$` 直接剥掉，下标数字会
+  // 变成同一基线上的普通字符；现在保留语义交由 SVG <tspan> 排版。纯文本输入结果与原输出一致。
+  function tikzTextRuns(raw) {
     let s = String(raw == null ? '' : raw);
     s = s.replace(/\\textbf\{([^{}]*)\}/g, '$1').replace(/\\textit\{([^{}]*)\}/g, '$1');
     s = s.replace(/\$([^$]*)\$/g, '$1');
-    s = s.replace(/\\\\/g, '<br/>');
-    s = s.replace(/[{}]/g, '');
-    return s.trim();
+    s = s.replace(/\\\\/g, ' ');
+    const runs = [];
+    let buf = '';
+    const flush = () => {
+      if (buf) { runs.push({ text: buf, mode: 'normal' }); buf = ''; }
+    };
+    let i = 0;
+    while (i < s.length) {
+      const c = s[i];
+      if (c === '{' || c === '}') { i++; continue; }
+      if (c === '_' || c === '^') {
+        const mode = c === '_' ? 'sub' : 'sup';
+        let j = i + 1;
+        let content = '';
+        if (s[j] === '{') {
+          let depth = 0;
+          let k = j;
+          for (; k < s.length; k++) {
+            if (s[k] === '{') depth++;
+            else if (s[k] === '}') { depth--; if (depth === 0) break; }
+          }
+          if (depth === 0 && k < s.length) {
+            content = s.slice(j + 1, k).replace(/[{}]/g, '');
+            j = k + 1;
+          } else {
+            buf += c; i++; continue;
+          }
+        } else if (j < s.length && !/\s/.test(s[j]) && s[j] !== '{' && s[j] !== '}') {
+          content = s[j]; j++;
+          // 化学离子写法 Fe^3+ / SO4^2-：单字符上标后紧跟 + / - 时把电荷符号并入上标
+          if (mode === 'sup' && /[0-9]/.test(content) && (s[j] === '+' || s[j] === '-')) {
+            content += s[j]; j++;
+          }
+        } else {
+          buf += c; i++; continue;
+        }
+        flush();
+        if (content) runs.push({ text: content, mode });
+        i = j;
+        continue;
+      }
+      buf += c; i++;
+    }
+    flush();
+    if (!runs.length) runs.push({ text: '', mode: 'normal' });
+    return runs;
+  }
+
+  function tikzText(raw) {
+    return tikzTextRuns(raw).map((r) => r.text).join('').trim();
+  }
+
+  // 富文本 runs → SVG <text> 内部内容：无上下标时与原 escapeHtml 输出完全相同；
+  // 有上下标时用 tspan 的 dy 偏移（不用 baseline-shift：Blink/canvas 栅格化兼容性差）。
+  function tikzRunsHtml(it) {
+    const runs = Array.isArray(it.runs) && it.runs.length ? it.runs : [{ text: it.text || '', mode: 'normal' }];
+    const hasScript = runs.some((r) => r.mode !== 'normal');
+    if (!hasScript) return escapeHtml(runs.map((r) => r.text).join(''));
+    const fs = it.font || 13;
+    const subDy = +(fs * 0.32).toFixed(2);
+    const supDy = -(fs * 0.40).toFixed(2);
+    const smallFs = Math.round(fs * 0.72);
+    let cur = 0;
+    let out = '';
+    for (const r of runs) {
+      const target = r.mode === 'sub' ? subDy : (r.mode === 'sup' ? supDy : 0);
+      const dy = +(target - cur).toFixed(2);
+      cur = target;
+      const body = escapeHtml(r.text);
+      if (r.mode === 'normal' && dy === 0) { out += body; continue; }
+      out += '<tspan' + (dy !== 0 ? ' dy="' + dy + '"' : '') +
+        (r.mode !== 'normal' ? ' font-size="' + smallFs + '"' : '') + '>' + body + '</tspan>';
+    }
+    return out;
   }
 
   function tikzTokenizePath(path) {
@@ -2212,7 +2286,8 @@
         else if (/\bbelow\b/i.test(nm[1] || '') || /\bbelow\b/i.test(nm[3] || '')) anchor = 'below';
         else if (/\bleft\b/i.test(nm[1] || '')) anchor = 'left';
         else if (/\bright\b/i.test(nm[1] || '')) anchor = 'right';
-        items.push({ kind: 'text', at: at, text: tikzText(nm[4]), color: st2.color, font: st2.font, anchor: anchor });
+        const runs = tikzTextRuns(nm[4]);
+        items.push({ kind: 'text', at: at, text: runs.map((r) => r.text).join('').trim(), runs, color: st2.color, font: st2.font, anchor: anchor });
         continue;
       }
       // `\path` 只在带 draw 等选项时才画线（`\path[draw] (0,0) -- (1,1)`），本地不解析选项 →
@@ -2279,7 +2354,7 @@
               else if (/below/i.test(nopt)) anchor = 'below';
               else if (/left/i.test(nopt)) anchor = 'left';
               else if (/right/i.test(nopt)) anchor = 'right';
-              items.push({ kind: 'text', at: anchorPt, text: tikzText(ntext), color: null, font: tikzOptions(nopt).font, anchor: anchor });
+              items.push({ kind: 'text', at: anchorPt, text: tikzText(ntext), runs: tikzTextRuns(ntext), color: null, font: tikzOptions(nopt).font, anchor: anchor });
             }
             i = j;
             continue;
@@ -2396,7 +2471,7 @@
         else if (it.anchor === 'left') { anchor = 'end'; dx = -6; }
         else if (it.anchor === 'right') { anchor = 'start'; dx = 6; }
         const fs = it.font || 13;
-        g.push('<text x="' + (X(it.at.x) + dx).toFixed(2) + '" y="' + (Y(it.at.y) + dy).toFixed(2) + '" font-size="' + fs + '" text-anchor="' + anchor + '" fill="' + (it.color || 'currentColor') + '">' + escapeHtml(it.text) + '</text>');
+        g.push('<text x="' + (X(it.at.x) + dx).toFixed(2) + '" y="' + (Y(it.at.y) + dy).toFixed(2) + '" font-size="' + fs + '" text-anchor="' + anchor + '" fill="' + (it.color || 'currentColor') + '">' + tikzRunsHtml(it) + '</text>');
       }
     }
     g.push('</svg>');

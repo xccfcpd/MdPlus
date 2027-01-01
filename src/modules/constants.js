@@ -91,6 +91,163 @@
     ['microsoft yahei ui', 'Microsoft YaHei'],
   ]);
 
+  // 中学化学常见结构式模板（TikZ 简化子集）。用直线段 + 节点文字拼出二维结构，
+  // 预览/导出走离线 SVG 渲染；标签里的下/上标用 LaTeX 写法 `_{}` / `^{}`（如 CH_{3}）。
+  const chemTikz = (lines) => ['\\begin{tikzpicture}', ...lines.map((l) => '  ' + l), '\\end{tikzpicture}'].join('\n');
+  const BENZENE_OUTER = '\\draw[ultra thick] (0,1) -- (0.866,0.5) -- (0.866,-0.5) -- (0,-1) -- (-0.866,-0.5) -- (-0.866,0.5) -- cycle;';
+  const BENZENE_KEKULE = [
+    BENZENE_OUTER,
+    '\\draw[ultra thick] (0.08,0.74) -- (0.60,0.44);',
+    '\\draw[ultra thick] (0.60,-0.44) -- (0.08,-0.74);',
+    '\\draw[ultra thick] (-0.69,-0.30) -- (-0.69,0.30);',
+  ];
+  const chemBenzene = (extras, circle) => chemTikz(circle
+    ? [BENZENE_OUTER, '\\draw[ultra thick] (0,0) circle (0.52);', ...(extras || [])]
+    : [...BENZENE_KEKULE, ...(extras || [])]);
+  const CHEM_STRUCTURE_TEMPLATES = [
+    { id: 'benzene-kekule', group: '苯环及其衍生物', label: '苯（凯库勒式）', keywords: ['benzene', 'ben', 'huan', 'kekule'],
+      tikz: chemBenzene() },
+    { id: 'benzene-circle', group: '苯环及其衍生物', label: '苯（圆圈式）', keywords: ['benzene', 'circle', 'ben', 'yuan'],
+      tikz: chemBenzene([], true) },
+    { id: 'toluene', group: '苯环及其衍生物', label: '甲苯', keywords: ['toluene', 'jiaben', 'methylbenzene'],
+      tikz: chemBenzene(['\\draw[ultra thick] (0,1) -- (0,1.25);', '\\node[above] at (0,1.25) {CH_{3}};']) },
+    { id: 'phenol', group: '苯环及其衍生物', label: '苯酚', keywords: ['phenol', 'benfen', 'hydroxybenzene'],
+      tikz: chemBenzene(['\\draw[ultra thick] (0,1) -- (0,1.25);', '\\node[above] at (0,1.25) {OH};']) },
+    { id: 'benzoic-acid', group: '苯环及其衍生物', label: '苯甲酸', keywords: ['benzoic', 'benjiasuan', 'carboxyl'],
+      tikz: chemBenzene(['\\draw[ultra thick] (0,1) -- (0,1.25);', '\\node[above] at (0,1.25) {COOH};']) },
+    { id: 'nitrobenzene', group: '苯环及其衍生物', label: '硝基苯', keywords: ['nitrobenzene', 'xiaojiben', 'nitro'],
+      tikz: chemBenzene(['\\draw[ultra thick] (0,1) -- (0,1.25);', '\\node[above] at (0,1.25) {NO_{2}};']) },
+    { id: 'bromobenzene', group: '苯环及其衍生物', label: '溴苯', keywords: ['bromobenzene', 'xiuben', 'bromo'],
+      tikz: chemBenzene(['\\draw[ultra thick] (0,1) -- (0,1.25);', '\\node[above] at (0,1.25) {Br};']) },
+    { id: 'aniline', group: '苯环及其衍生物', label: '苯胺', keywords: ['aniline', 'benan', 'amino'],
+      tikz: chemBenzene(['\\draw[ultra thick] (0,1) -- (0,1.25);', '\\node[above] at (0,1.25) {NH_{2}};']) },
+    { id: 'o-xylene', group: '苯环及其衍生物', label: '邻二甲苯', keywords: ['xylene', 'linerjiaben', 'ortho'],
+      tikz: chemBenzene([
+        '\\draw[ultra thick] (0,1) -- (0,1.25);', '\\node[above] at (0,1.25) {CH_{3}};',
+        '\\draw[ultra thick] (0.866,0.5) -- (1.056,0.61);', '\\node[right] at (1.056,0.61) {CH_{3}};',
+      ]) },
+    { id: 'm-xylene', group: '苯环及其衍生物', label: '间二甲苯', keywords: ['xylene', 'jianerjiaben', 'meta'],
+      tikz: chemBenzene([
+        '\\draw[ultra thick] (0,1) -- (0,1.25);', '\\node[above] at (0,1.25) {CH_{3}};',
+        '\\draw[ultra thick] (0.866,-0.5) -- (1.056,-0.61);', '\\node[right] at (1.056,-0.61) {CH_{3}};',
+      ]) },
+    { id: 'p-xylene', group: '苯环及其衍生物', label: '对二甲苯', keywords: ['xylene', 'duierjiaben', 'para'],
+      tikz: chemBenzene([
+        '\\draw[ultra thick] (0,1) -- (0,1.25);', '\\node[above] at (0,1.25) {CH_{3}};',
+        '\\draw[ultra thick] (0,-1) -- (0,-1.25);', '\\node[below] at (0,-1.25) {CH_{3}};',
+      ]) },
+    { id: 'tnt', group: '苯环及其衍生物', label: '2,4,6-三硝基甲苯（TNT）', keywords: ['tnt', 'trinitrotoluene', 'xiaojijiaben'],
+      tikz: chemBenzene([
+        '\\draw[ultra thick] (0,1) -- (0,1.25);', '\\node[above] at (0,1.25) {CH_{3}};',
+        '\\draw[ultra thick] (0.866,0.5) -- (1.056,0.61);', '\\node[right] at (1.056,0.61) {NO_{2}};',
+        '\\draw[ultra thick] (-0.866,0.5) -- (-1.056,0.61);', '\\node[left] at (-1.056,0.61) {NO_{2}};',
+        '\\draw[ultra thick] (0,-1) -- (0,-1.25);', '\\node[below] at (0,-1.25) {NO_{2}};',
+      ]) },
+    { id: 'styrene', group: '苯环及其衍生物', label: '苯乙烯', keywords: ['styrene', 'benyixi', 'vinylbenzene'],
+      tikz: chemBenzene(['\\draw[ultra thick] (0,1) -- (0,1.25);', '\\node[above] at (0,1.25) {CH=CH_{2}};']) },
+    // ===== 烃与无机小分子（结构式）=====
+    { id: 'methane', group: '烃与无机小分子', label: '甲烷（结构式）', keywords: ['methane', 'jiawan', 'ch4'],
+      tikz: chemTikz([
+        '\\node at (0,0) {C};',
+        '\\draw[ultra thick] (-0.24,0) -- (-0.66,0);', '\\draw[ultra thick] (0.24,0) -- (0.66,0);',
+        '\\draw[ultra thick] (0,0.24) -- (0,0.66);', '\\draw[ultra thick] (0,-0.24) -- (0,-0.66);',
+        '\\node at (-0.92,0) {H};', '\\node at (0.92,0) {H};',
+        '\\node at (0,0.92) {H};', '\\node at (0,-0.92) {H};',
+      ]) },
+    { id: 'ethylene', group: '烃与无机小分子', label: '乙烯（结构式）', keywords: ['ethylene', 'yixi', 'ethene', 'c2h4'],
+      tikz: chemTikz([
+        '\\node at (-0.55,0) {C};', '\\node at (0.55,0) {C};',
+        '\\draw[ultra thick] (-0.38,0.08) -- (0.38,0.08);', '\\draw[ultra thick] (-0.38,-0.08) -- (0.38,-0.08);',
+        '\\draw[ultra thick] (-0.70,0.15) -- (-1.10,0.50);', '\\draw[ultra thick] (-0.70,-0.15) -- (-1.10,-0.50);',
+        '\\draw[ultra thick] (0.70,0.15) -- (1.10,0.50);', '\\draw[ultra thick] (0.70,-0.15) -- (1.10,-0.50);',
+        '\\node at (-1.35,0.62) {H};', '\\node at (-1.35,-0.62) {H};',
+        '\\node at (1.35,0.62) {H};', '\\node at (1.35,-0.62) {H};',
+      ]) },
+    { id: 'acetylene', group: '烃与无机小分子', label: '乙炔（结构式）', keywords: ['acetylene', 'yique', 'ethyne', 'c2h2'],
+      tikz: chemTikz([
+        '\\node at (-0.55,0) {C};', '\\node at (0.55,0) {C};',
+        '\\draw[ultra thick] (-0.40,0.10) -- (0.40,0.10);',
+        '\\draw[ultra thick] (-0.40,0) -- (0.40,0);',
+        '\\draw[ultra thick] (-0.40,-0.10) -- (0.40,-0.10);',
+        '\\draw[ultra thick] (-0.72,0) -- (-1.08,0);', '\\draw[ultra thick] (0.72,0) -- (1.08,0);',
+        '\\node at (-1.32,0) {H};', '\\node at (1.32,0) {H};',
+      ]) },
+    { id: 'water', group: '烃与无机小分子', label: '水（H—O—H）', keywords: ['water', 'shui', 'h2o'],
+      tikz: chemTikz([
+        '\\node at (0,-0.25) {O};',
+        '\\draw[ultra thick] (-0.16,-0.14) -- (-0.64,0.14);', '\\draw[ultra thick] (0.16,-0.14) -- (0.64,0.14);',
+        '\\node at (-0.88,0.28) {H};', '\\node at (0.88,0.28) {H};',
+      ]) },
+    { id: 'carbon-dioxide', group: '烃与无机小分子', label: '二氧化碳（O=C=O）', keywords: ['carbon dioxide', 'eryanghuatan', 'co2'],
+      tikz: chemTikz([
+        '\\node at (0,0) {C};', '\\node at (-1.22,0) {O};', '\\node at (1.22,0) {O};',
+        '\\draw[ultra thick] (-0.97,0.08) -- (-0.38,0.08);', '\\draw[ultra thick] (-0.97,-0.08) -- (-0.38,-0.08);',
+        '\\draw[ultra thick] (0.38,0.08) -- (0.97,0.08);', '\\draw[ultra thick] (0.38,-0.08) -- (0.97,-0.08);',
+      ]) },
+    { id: 'ammonia', group: '烃与无机小分子', label: '氨（NH₃ 结构式）', keywords: ['ammonia', 'an', 'nh3'],
+      tikz: chemTikz([
+        '\\node at (0,0) {N};',
+        '\\draw[ultra thick] (0,0.22) -- (0,0.60);',
+        '\\draw[ultra thick] (-0.18,-0.12) -- (-0.55,-0.34);',
+        '\\draw[ultra thick] (0.18,-0.12) -- (0.55,-0.34);',
+        '\\node at (0,0.88) {H};', '\\node at (-0.84,-0.52) {H};', '\\node at (0.84,-0.52) {H};',
+      ]) },
+    // ===== 链状有机物（键线式）=====
+    { id: 'methanol', group: '链状有机物', label: '甲醇（键线式）', keywords: ['methanol', 'jiachun', 'ch3oh'],
+      tikz: chemTikz(['\\draw[ultra thick] (-0.85,0) -- (0.80,0);', '\\node[right] at (0.80,0) {OH};']) },
+    { id: 'ethanol', group: '链状有机物', label: '乙醇（键线式）', keywords: ['ethanol', 'yichun', 'c2h5oh'],
+      tikz: chemTikz([
+        '\\draw[ultra thick] (-1.0,0.55) -- (0,0) -- (0.80,0.46);',
+        '\\node[right] at (0.80,0.46) {OH};',
+      ]) },
+    { id: 'acetaldehyde', group: '链状有机物', label: '乙醛（键线式）', keywords: ['acetaldehyde', 'yiquan', 'ch3cho'],
+      tikz: chemTikz([
+        '\\draw[ultra thick] (-1.0,0.55) -- (0,0);',
+        '\\draw[ultra thick] (-0.06,-0.10) -- (-0.06,-0.92);',
+        '\\draw[ultra thick] (0.06,-0.10) -- (0.06,-0.92);',
+        '\\node[below] at (0,-0.92) {O};',
+        '\\draw[ultra thick] (0,0) -- (0.78,0.46);',
+        '\\node[right] at (0.78,0.46) {H};',
+      ]) },
+    { id: 'acetic-acid', group: '链状有机物', label: '乙酸（键线式）', keywords: ['acetic acid', 'yisuan', 'ch3cooh'],
+      tikz: chemTikz([
+        '\\draw[ultra thick] (-1.0,0.55) -- (0,0);',
+        '\\draw[ultra thick] (0,0) -- (0.82,0.48);',
+        '\\node[right] at (0.82,0.48) {OH};',
+        '\\draw[ultra thick] (-0.06,-0.10) -- (-0.06,-0.92);',
+        '\\draw[ultra thick] (0.06,-0.10) -- (0.06,-0.92);',
+        '\\node[below] at (0,-0.92) {O};',
+      ]) },
+    { id: 'acetone', group: '链状有机物', label: '丙酮（键线式）', keywords: ['acetone', 'bingtong', 'propanone'],
+      tikz: chemTikz([
+        '\\draw[ultra thick] (-1.0,0.55) -- (0,0) -- (1.0,0.55);',
+        '\\draw[ultra thick] (-0.06,-0.10) -- (-0.06,-0.92);',
+        '\\draw[ultra thick] (0.06,-0.10) -- (0.06,-0.92);',
+        '\\node[below] at (0,-0.92) {O};',
+      ]) },
+    { id: 'ethyl-acetate', group: '链状有机物', label: '乙酸乙酯（键线式）', keywords: ['ethyl acetate', 'yisuanyizhi', 'ester'],
+      tikz: chemTikz([
+        '\\draw[ultra thick] (-1.80,0.45) -- (-0.90,0);',
+        '\\draw[ultra thick] (-0.78,0.06) -- (-0.12,0.40);',
+        '\\node at (0.10,0.48) {O};',
+        '\\draw[ultra thick] (0.32,0.34) -- (0.86,0);',
+        '\\draw[ultra thick] (0.86,0) -- (1.66,0.47);',
+        '\\draw[ultra thick] (-0.96,-0.10) -- (-0.96,-0.92);',
+        '\\draw[ultra thick] (-0.84,-0.10) -- (-0.84,-0.92);',
+        '\\node[below] at (-0.90,-0.92) {O};',
+      ]) },
+    { id: 'chloroethane', group: '链状有机物', label: '氯乙烷（键线式）', keywords: ['chloroethane', 'lvyiwan', 'c2h5cl'],
+      tikz: chemTikz([
+        '\\draw[ultra thick] (-1.0,0.55) -- (0,0) -- (0.80,0.46);',
+        '\\node[right] at (0.80,0.46) {Cl};',
+      ]) },
+    { id: 'bromoethane', group: '链状有机物', label: '溴乙烷（键线式）', keywords: ['bromoethane', 'xiuyiwan', 'c2h5br'],
+      tikz: chemTikz([
+        '\\draw[ultra thick] (-1.0,0.55) -- (0,0) -- (0.80,0.46);',
+        '\\node[right] at (0.80,0.46) {Br};',
+      ]) },
+  ];
+
   class Tab {
     constructor(name = '', content = '', filePath = null, kind = 'markdown') {
       this.name = name;
@@ -138,6 +295,7 @@
     EXPORT_CJK_FONT_TAIL,
     EXPORT_FALLBACK_SANS,
     FONT_LOCALE_REV,
+    CHEM_STRUCTURE_TEMPLATES,
     Tab,
     dialogOpen,
     dialogSave,

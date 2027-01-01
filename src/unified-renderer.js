@@ -230,10 +230,13 @@ function looksLikeMath(inner) {
   return false;
 }
 
-function guardMathBlocks(content) {
+function guardMathBlocks(content, options) {
+  const texDelims = !!(options && options.latexDelimiters);
   // 快速短路：没有 `$` 且不含 <code> 标签时，本函数除原样拷贝外不会改写任何内容
   //（反引号分支只用于判断 $ 是否位于行内代码内；无 $ 时状态跟踪对输出无影响）。
-  if (content.indexOf('$') === -1 && !/<code[\s>]/i.test(content)) {
+  const hasDollar = content.indexOf('$') !== -1;
+  const hasTex = texDelims && (content.indexOf('\\(') !== -1 || content.indexOf('\\[') !== -1);
+  if (!hasDollar && !hasTex && !/<code[\s>]/i.test(content)) {
     return { content, placeholders: [] };
   }
   const placeholders = [];
@@ -330,8 +333,46 @@ function guardMathBlocks(content) {
       continue;
     }
 
-    // \( 与 \[ 故意不拦截：CommonMark 中它们是转义（字面 ( / [），作数学定界符会与
-    // 转义语义冲突（如引用 \[J/OL\] 被误渲染为公式）。数学请用 $ / $$。
+    // \( 与 \[ 默认不拦截：CommonMark 中它们是转义（字面 ( / [），作数学定界符会与
+    // 转义语义冲突（如引用 \[J/OL\] 被误渲染为公式）。开启「兼容 \(...\) / \[...\]」设置后
+    // 才在此拦截并规范化为内部 $...$ / $$...$$ 占位（同样享有占位保护与自动编号）。
+    else if (texDelims && !inBacktick && !inDoubleBacktick && content[i] === '\\' &&
+             (content[i + 1] === '(' || content[i + 1] === '[')) {
+      // 前一个字符是未转义的反斜杠（如 \\[）时不算定界符
+      let prevBs = 0;
+      for (let k = i - 1; k >= 0 && content[k] === '\\'; k--) prevBs++;
+      if (prevBs % 2 === 1) {
+        result += content[i];
+        i++;
+        continue;
+      }
+      const isDisplay = content[i + 1] === '[';
+      const closeCh = isDisplay ? ']' : ')';
+      const start = i;
+      const lineNum = content.substring(0, start).split('\n').length;
+      let found = -1;
+      for (let j = i + 2; j < content.length - 1; j++) {
+        if (content[j] === '\\' && content[j + 1] === closeCh && content[j - 1] !== '\\') {
+          found = j;
+          break;
+        }
+      }
+      if (found < 0) { result += content[i]; i++; continue; }
+      const inner = content.slice(i + 2, found);
+      if (!inner.trim()) { result += content.slice(i, found + 2); i = found + 2; continue; }
+      const idx = placeholders.length;
+      const rawLen = found + 2 - i;
+      if (isDisplay) {
+        placeholders.push({ text: '$$' + inner + '$$', line: lineNum, display: true });
+        const newlineCount = (content.slice(i, found + 2).match(/\n/g) || []).length;
+        result += '<div class="math-placeholder" data-math-idx="' + idx + '" data-source-line="' + lineNum + '"></div>';
+        for (let n = 0; n < newlineCount; n++) result += '\n';
+      } else {
+        placeholders.push({ text: '$' + inner + '$', line: lineNum, display: false });
+        result += '<!--MATHBLOCK_' + idx + '-->';
+      }
+      i = start + rawLen;
+    }
     else if (content[i] === '$' && i + 1 < len && content[i + 1] === '$') {
       // Display math: $$...$$ — 仅在块级起点（行首或引用前缀后）触发；行内 $$ 一律当字面量，避免跨段配对
       const atBlockStart = isAtBlockStart(content, i);
@@ -1674,7 +1715,7 @@ function renderMarkdown(content, options) {
   const abbreviations = abbrResult.abbreviations;
 
   // 2. Guard math blocks
-  const mathResult = guardMathBlocks(abbrResult.content);
+  const mathResult = guardMathBlocks(abbrResult.content, { latexDelimiters: opts.latexDelimiters === true });
   const placeholders = mathResult.placeholders;
   // 2.5 公式自动编号：仅对带 \label{} 的块级公式编号，并建立 label → 序号映射（供 \eqref 使用）。
   // equationNumbering === 'section' 时启用章节级编号（形如 2.1）：以 H2（无则 H1）为前缀、

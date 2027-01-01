@@ -5834,3 +5834,288 @@ body.custom-bg-active #preview {
   background-color: var(--custom-bg, var(--bg-primary)) !important;
   color: var(--custom-fg, var(--text-primary));
 }
+
+/* ===== 公式符号 / 化学结构模板面板（math-input.js） ===== */
+.math-tools-dialog {
+  width: 720px;
+  max-width: 92vw;
+  max-height: 82vh;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.settings-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+  min-height: 68px;
+}
+.settings-textarea:focus { outline: 2px solid var(--accent-color); outline-offset: -1px; }
+.math-tools-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-color);
+  flex: 0 0 auto;
+}
+.math-tools-header h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.math-tools-close {
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.math-tools-close:hover { background: var(--bg-hover); color: var(--text-primary); }
+.math-tools-hint {
+  padding: 8px 16px 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  flex: 0 0 auto;
+}
+.math-tools-body {
+  padding: 8px 16px 16px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.math-symbol-group, .chem-template-group { margin-top: 12px; }
+.math-symbol-group:first-child, .chem-template-group:first-child { margin-top: 4px; }
+.math-symbol-group h4, .chem-template-group h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.math-symbol-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.math-symbol-btn {
+  min-width: 38px;
+  height: 34px;
+  padding: 0 9px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 15px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+.math-symbol-btn:hover {
+  background: var(--accent-subtle);
+  border-color: var(--accent-color);
+  color: var(--accent-color);
+}
+.chem-template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 8px;
+}
+.chem-template-btn {
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.chem-template-btn:hover {
+  background: var(--accent-subtle);
+  border-color: var(--accent-color);
+  color: var(--accent-color);
+}
+
+/* ===== 公式诊断入口与面板 ===== */
+.math-diagnostics-btn {
+  position: absolute;
+  right: 16px;
+  bottom: 56px;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 14px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+.math-diagnostics-btn.hidden { display: none; }
+.math-diagnostics-btn:hover { border-color: var(--accent-color); color: var(--accent-color); }
+.math-diagnostics-btn.has-error { color: #b91c1c; border-color: #fca5a5; }
+.math-diag-count {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent-color);
+  color: var(--accent-text);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+.math-diagnostics-btn.has-error .math-diag-count { background: #dc2626; }
+.math-diagnostics-panel {
+  position: absolute;
+  right: 16px;
+  bottom: 94px;
+  z-index: 31;
+  width: 360px;
+  max-width: calc(100% - 32px);
+  max-height: 55%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+.math-diagnostics-panel.hidden { display: none; }
+.math-diag-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px 8px 12px;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  flex: 0 0 auto;
+}
+.math-diag-list { overflow-y: auto; padding: 6px; }
+.math-diag-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  margin: 0 0 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+.math-diag-item:hover { background: var(--bg-hover); border-color: var(--border-color); }
+.math-diag-line {
+  flex: 0 0 auto;
+  min-width: 30px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent-color);
+}
+.math-diag-item.is-error .math-diag-line { color: #b91c1c; }
+.math-diag-msg { flex: 1 1 auto; word-break: break-word; }
+.math-diag-empty { padding: 10px; font-size: 12px; color: var(--text-secondary); }
+
+/* ===== 本地历史版本对话框（recovery.js） ===== */
+.history-dialog {
+  width: 760px;
+  max-width: 94vw;
+  max-height: 84vh;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.history-file-name {
+  padding: 8px 16px 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  word-break: break-all;
+  flex: 0 0 auto;
+}
+.history-body {
+  display: flex;
+  gap: 10px;
+  padding: 10px 16px;
+  flex: 1 1 auto;
+  min-height: 220px;
+  overflow: hidden;
+}
+.history-list {
+  flex: 0 0 210px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 4px;
+}
+.history-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 9px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.history-item:hover { border-color: var(--accent-color); color: var(--accent-color); }
+.history-item.active { background: var(--accent-subtle); border-color: var(--accent-color); color: var(--accent-color); }
+.history-size { color: var(--text-secondary); flex: 0 0 auto; font-size: 11px; }
+.history-preview {
+  flex: 1 1 auto;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.history-empty { padding: 12px 6px; font-size: 12px; color: var(--text-secondary); }
+.history-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border-color);
+  flex: 0 0 auto;
+}
+.history-hint { flex: 1 1 auto; font-size: 11px; color: var(--text-secondary); line-height: 1.4; }
+.history-footer .dialog-btn { flex: 0 0 auto; }

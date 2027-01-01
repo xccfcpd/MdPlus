@@ -125,6 +125,8 @@ class MarkdownEditor {
     this.updateOutlineCheck();
     this.initContextMenu();
     this.initFormatToolbar();
+    this.initMathTools();
+    this.initRecovery();
     this.applySidebarState();
     this.initInsertDialogs();
     this.initImagePaste();
@@ -249,6 +251,7 @@ class MarkdownEditor {
     this._bindMenuAction('btn-save-as', () => this.saveAsFile(), F);
     this._bindMenuAction('btn-reload', () => this.reloadFile());
     this._bindMenuAction('btn-reload-menu', () => this.reloadFile(), F);
+    this._bindMenuAction('btn-local-history', () => this.showLocalHistory(), F);
     this._bindMenuAction('btn-export-html', () => this.exportHTML(), F);
     this._bindMenuAction('btn-export-img', () => this.exportImage(), F);
     this._bindMenuAction('btn-export-pdf', () => this.exportPDF(), F);
@@ -339,6 +342,18 @@ class MarkdownEditor {
       case 'insert-math-numbered': this.insertBlock('$$\nE = mc^2\n\\label{eq:energy}\n$$', 3); break;
       // siunitx 物理量
       case 'insert-siunitx': this.insertBlock('$$\n\\SI{9.81}{\\meter\\per\\second\\squared}\n$$', 3); break;
+      // 公式输入辅助 / 化学结构模板（见 modules/math-input.js）
+      case 'open-math-symbols': this.openMathSymbols(); break;
+      case 'open-chem-templates': this.openChemTemplates(); break;
+      case 'insert-math-frac': this.insertMathPaletteItem({ tex: '\\frac{$0}{}' }); break;
+      case 'insert-math-sqrt': this.insertMathPaletteItem({ tex: '\\sqrt{$0}' }); break;
+      case 'insert-math-sup': this.insertMathPaletteItem({ tex: 'x^{$0}' }); break;
+      case 'insert-math-sub': this.insertMathPaletteItem({ tex: 'x_{$0}' }); break;
+      case 'insert-math-sum': this.insertMathPaletteItem({ tex: '\\sum_{$0}^{}' }); break;
+      case 'insert-math-matrix': this.insertMathPaletteItem({ tex: '\\begin{pmatrix}\n$0 & \\\\\n & \n\\end{pmatrix}', block: true }); break;
+      case 'insert-math-cases': this.insertMathPaletteItem({ tex: '\\begin{cases}\n$0, & \\\\\n, & \n\\end{cases}', block: true }); break;
+      case 'insert-math-aligned': this.insertMathPaletteItem({ tex: '\\begin{aligned}\n$0 &= \\\\\n&= \n\\end{aligned}', block: true }); break;
+      case 'insert-math-ket': this.insertMathPaletteItem({ tex: '\\ket{$0}' }); break;
       // Admonition（!!! / ???，见 src/unified-admonitions.js）
       case 'insert-admonition': this.insertBlock('!!! note "提示"\n    这里是提示内容，支持**完整 Markdown** 与嵌套。'); break;
       case 'insert-admonition-collapsible': this.insertBlock('??? warning "点击展开"\n    这里是折叠内容。'); break;
@@ -407,6 +422,8 @@ Object.assign(MarkdownEditor.prototype, TMSlash.mixin);
 Object.assign(MarkdownEditor.prototype, TMLifecycle.mixin);
 Object.assign(MarkdownEditor.prototype, TMImeAnchor.mixin);
 Object.assign(MarkdownEditor.prototype, TMToolbar.mixin);
+Object.assign(MarkdownEditor.prototype, TMMathInput.mixin);
+Object.assign(MarkdownEditor.prototype, TMRecovery.mixin);
 Object.assign(MarkdownEditor, TMExport.statics);
 
 
@@ -608,6 +625,16 @@ window.addEventListener('DOMContentLoaded', async () => {
     } catch (_) {}
   } finally {
     clearTimeout(loadingSafetyTimer);
-    window.editor?.hideLoading();
+    // 崩溃恢复提示需在加载遮罩隐藏之后弹出（#save-dialog 的 z-index 低于加载遮罩，过早调用会被盖住）
+    const hideP = window.editor && window.editor.hideLoading ? window.editor.hideLoading() : null;
+    if (hideP && typeof hideP.then === 'function') {
+      hideP.then(() => {
+        if (window.editor && typeof window.editor.restoreDraftOnStartup === 'function') {
+          window.editor.restoreDraftOnStartup().catch(() => {});
+        }
+      }).catch(() => {});
+    } else if (window.editor && typeof window.editor.restoreDraftOnStartup === 'function') {
+      window.editor.restoreDraftOnStartup().catch(() => {});
+    }
   }
 });

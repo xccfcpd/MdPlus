@@ -237,8 +237,8 @@ test('深挖 · 基础 Markdown：渲染阶段顺序约束（顺序错了就会�
   assert.ok(restAlert < restAdm, 'alert 应先于 admonition 还原');
   // 数学还原在 admonition 还原之后（提示块正文里的公式才渲染得到）
   assert.ok(restAdm < restMath, 'admonition 还原应先于数学还原');
-  // 数学保护必须先于 markdown 解析（否则 $…$ 里的字符被语法吃掉）
-  assert.ok(S.indexOf('guardMathBlocks(abbrResult.content)') > 0, '数学保护应作用于解析前的文本');
+  // 数学保护必须先于 markdown 解析（否则 $…$ 里的字符被语法吃掉）；第二参可带可选定界符配置
+  assert.ok(S.indexOf('guardMathBlocks(abbrResult.content', pipelineStart) > 0, '数学保护应作用于解析前的文本');
 });
 
 test('深挖 · 代码高亮：语言类名解析电池（含 c++ / c# / objective-c++）', () => {

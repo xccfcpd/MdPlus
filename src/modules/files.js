@@ -1087,6 +1087,10 @@
             if (!path) return;
           }
   
+          const _snapPath = this.activeTab.filePath;
+          if (_snapPath && this.activeTab.content !== this.activeTab.savedContent && typeof this.saveSnapshotFor === 'function') {
+            await this.saveSnapshotFor(_snapPath, this.activeTab.savedContent);
+          }
           await TauriApi.writeFile(this.fileSaveArgs(path, this.activeTab.content));
           if (!this.activeTab.filePath) {
             this.activeTab.filePath = path;
@@ -1097,6 +1101,7 @@
           await this.refreshFileMeta(this.activeTab);
           this.setStatus(`${this.t('saved')}: ${this.activeTab.filePath}`);
           this.saveSession();
+          if (this.scheduleAutoSaveDraft) this.scheduleAutoSaveDraft();
         } catch (error) {
           this._reportSaveError(error, this.activeTab && this.activeTab.filePath);
         }
@@ -1114,6 +1119,10 @@
           });
           if (!path) return;
   
+          const _snapOldPath = this.activeTab.filePath;
+          if (_snapOldPath && this.activeTab.content !== this.activeTab.savedContent && typeof this.saveSnapshotFor === 'function') {
+            await this.saveSnapshotFor(_snapOldPath, this.activeTab.savedContent);
+          }
           await TauriApi.writeFile(this.fileSaveArgs(path, this.activeTab.content));
           this.activeTab.filePath = path;
           this.activeTab.name = path.split(/[/\\]/).pop();
@@ -1122,6 +1131,7 @@
           await this.refreshFileMeta(this.activeTab);
           this.setStatus(`${this.t('savedAs')}: ${path}`);
           this.saveSession();
+          if (this.scheduleAutoSaveDraft) this.scheduleAutoSaveDraft();
         } catch (error) {
           this._reportSaveError(error, this.activeTab && this.activeTab.filePath);
         }
@@ -1210,6 +1220,9 @@
             // 源文件含无法解码字节：与 saveFile 同款拦截，避免批量保存把替换字符写回覆盖原文件。
             const loss = this._encodingLossBlockReason(tab.filePath);
             if (loss) { this.showToast(loss, 'warning'); return false; }
+            if (tab.filePath && tab.content !== tab.savedContent && typeof this.saveSnapshotFor === 'function') {
+              await this.saveSnapshotFor(tab.filePath, tab.savedContent);
+            }
             await TauriApi.writeFile(this.fileSaveArgs(tab.filePath, tab.content));
             tab.savedContent = tab.content;
             await this.refreshFileMeta(tab);
@@ -1218,6 +1231,7 @@
             return false;
           }
         }
+        if (this.scheduleAutoSaveDraft) this.scheduleAutoSaveDraft();
         return true;
       },
     // 文件树排序键与升降序控件

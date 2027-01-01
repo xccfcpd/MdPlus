@@ -30,6 +30,13 @@
           softBreaks: true,
           extendedSyntax: true,
           equationSectionNumbering: false, // 公式按章节编号（2.1）；默认关闭＝全文连续编号 (1)(2)(3)
+          // 兼容 \(...\) / \[...\] 数学定界符（默认关闭，避免与 CommonMark 转义 / \[J/OL\] 引用冲突）
+          latexDelimiters: false,
+          // 全局 LaTeX 宏定义（导言区）：如 \newcommand{\R}{\mathbb{R}}，支持多行
+          mathMacros: '',
+          // 自动保存草稿（崩溃恢复）与保存前本地历史快照
+          autoSaveDrafts: true,
+          snapshotOnSave: true,
           showTrayIcon: true,
           closeAction: 'ask',
           clearTabsOnQuit: false, // 退出应用时不保存标签会话，下次打开总是空白
@@ -110,6 +117,10 @@
           if (['light', 'dark', 'system'].indexOf(merged.themeMode) < 0) merged.themeMode = defaults.themeMode;
           if (['preview', 'edit'].indexOf(merged.defaultView) < 0) merged.defaultView = defaults.defaultView;
           if (['zh', 'en'].indexOf(merged.language) < 0) merged.language = defaults.language;
+          merged.latexDelimiters = merged.latexDelimiters === true;
+          merged.mathMacros = typeof merged.mathMacros === 'string' ? merged.mathMacros.slice(0, 50000) : '';
+          merged.autoSaveDrafts = merged.autoSaveDrafts !== false;
+          merged.snapshotOnSave = merged.snapshotOnSave !== false;
           if (typeof merged.customBgColor !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(merged.customBgColor)) {
             merged.customBgColor = defaults.customBgColor;
           }
@@ -223,6 +234,14 @@
         document.getElementById('set-soft-breaks').checked = s.softBreaks !== false;
         document.getElementById('set-extended-syntax').checked = s.extendedSyntax !== false;
         document.getElementById('set-equation-section-numbering').checked = s.equationSectionNumbering === true;
+        const ldEl = document.getElementById('set-latex-delimiters');
+        if (ldEl) ldEl.checked = s.latexDelimiters === true;
+        const mmEl = document.getElementById('set-math-macros');
+        if (mmEl) mmEl.value = s.mathMacros || '';
+        const asEl = document.getElementById('set-auto-save');
+        if (asEl) asEl.checked = s.autoSaveDrafts !== false;
+        const ssEl = document.getElementById('set-snapshot-on-save');
+        if (ssEl) ssEl.checked = s.snapshotOnSave !== false;
         document.getElementById('set-show-tray-icon').checked = s.showTrayIcon !== false;
         document.getElementById('set-show-all-files').checked = s.showAllFiles === true;
         if (this._selects && this._selects.closeAction) this._selects.closeAction.setValue(s.closeAction || 'ask', true);
@@ -358,6 +377,22 @@
         });
         document.getElementById('set-equation-section-numbering').addEventListener('change', (e) => {
           this.settings.equationSectionNumbering = e.target.checked;
+        });
+        const ldToggle = document.getElementById('set-latex-delimiters');
+        if (ldToggle) ldToggle.addEventListener('change', (e) => {
+          this.settings.latexDelimiters = e.target.checked;
+        });
+        const mmInput = document.getElementById('set-math-macros');
+        if (mmInput) mmInput.addEventListener('input', (e) => {
+          this.settings.mathMacros = e.target.value;
+        });
+        const asToggle = document.getElementById('set-auto-save');
+        if (asToggle) asToggle.addEventListener('change', (e) => {
+          this.settings.autoSaveDrafts = e.target.checked;
+        });
+        const ssToggle = document.getElementById('set-snapshot-on-save');
+        if (ssToggle) ssToggle.addEventListener('change', (e) => {
+          this.settings.snapshotOnSave = e.target.checked;
         });
         document.getElementById('set-show-tray-icon').addEventListener('change', (e) => {
           this.settings.showTrayIcon = e.target.checked;
@@ -624,6 +659,12 @@
         // 「显示所有文件」开关切换后，重渲染文件树让过滤即时生效；
         // expandedFolders 集合保证展开态不丢
         if (this.workspaceFolder) this.renderFolderTree();
+        // 数学相关设置（\(...\) 定界符、全局宏）变化时重渲染预览（初始化阶段首次调用不触发）
+        const mathSig = (s.latexDelimiters === true ? '1' : '0') + '|' + (s.mathMacros || '');
+        if (this._appliedMathSig !== undefined && this._appliedMathSig !== mathSig) {
+          try { this.updatePreview(); } catch (_) { /* 初始化早期预览未就绪时忽略 */ }
+        }
+        this._appliedMathSig = mathSig;
       },
       showSettings() {
         // 每次打开重置为默认居中尺寸（拖动/缩放状态不记忆，符合预期）

@@ -33,6 +33,8 @@
           { action: 'insert-hr', label: '水平线', hint: '---', keywords: ['hr', 'line', 'shuipingxian', 'fenge'] },
           { action: 'insert-toc', label: '目录 [TOC]', hint: '[TOC]', keywords: ['toc', 'contents', 'mulu'] },
           { action: 'insert-math-block', label: '数学公式', hint: '$$', keywords: ['math', 'formula', 'gongshi', 'tex', 'latex'] },
+          { action: 'open-math-symbols', label: '公式符号面板', hint: '符号', keywords: ['math', 'symbol', 'fuhao', 'gongshi', 'alpha', 'greek', 'pi'] },
+          { action: 'open-chem-templates', label: '化学结构模板', hint: '苯环/乙酸', keywords: ['chem', 'chemical', 'huaxue', 'jiegou', 'benzene', 'benhuan', 'template', 'moban'] },
           { action: 'insert-mermaid', label: 'Mermaid 图表', hint: '```mermaid', keywords: ['mermaid', 'flow', 'liucheng', 'tu', 'chart'] },
           // 2026-09 新增：本地图表引擎（PlantUML/D2 转 Mermaid；TikZ/plot 自研 SVG；Markmap 思维导图）
           { action: 'insert-plantuml', label: 'PlantUML 图', hint: '```plantuml', keywords: ['plantuml', 'uml', 'puml', 'leitu', 'shixu'] },
@@ -265,7 +267,7 @@
           'insert-ul', 'insert-ol', 'insert-task',
           'insert-quote', 'insert-code-block', 'insert-table',
           'insert-link', 'insert-image', 'insert-bold', 'insert-italic', 'insert-inline-code',
-          'insert-hr', 'insert-toc', 'insert-math-block', 'insert-mermaid',
+          'insert-hr', 'insert-toc', 'insert-math-block', 'open-math-symbols', 'open-chem-templates', 'insert-mermaid',
           'insert-plantuml', 'insert-d2', 'insert-tikz', 'insert-plot', 'insert-markmap',
           'insert-math-numbered', 'insert-siunitx',
           'insert-admonition', 'insert-admonition-collapsible',

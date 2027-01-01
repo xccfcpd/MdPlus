@@ -39,7 +39,7 @@ const KNOWN_GLOBALS = new Set([
   // 以下为 master 模块统一导出重构注入的 TM* 命名空间（重基后生效，均为刻意导出）
   'TMConst', 'TMCtxMenu', 'TMEditorCore', 'TMExport', 'TMFiles', 'TMFind', 'TMFont',
   'TMFormat', 'TMLayout', 'TMLifecycle', 'TMImeAnchor', 'TMMiscUI', 'TMNotify', 'TMPreviewSync',
-  'TMSettings', 'TMShortcuts', 'TMSlash', 'TMTabs', 'TMTheme', 'TMToolbar', 'TMUpdater',
+  'TMSettings', 'TMShortcuts', 'TMSlash', 'TMTabs', 'TMTheme', 'TMToolbar', 'TMUpdater', 'TMMathInput', 'TMRecovery',
 ]);
 
 // 不锚行首：\bwindow\.[A-Z][A-Za-z]*\s*=
