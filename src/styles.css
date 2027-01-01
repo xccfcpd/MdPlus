@@ -5901,11 +5901,18 @@ body.custom-bg-active #preview {
 .math-symbol-group, .chem-template-group { margin-top: 12px; }
 .math-symbol-group:first-child, .chem-template-group:first-child { margin-top: 4px; }
 .math-symbol-group h4, .chem-template-group h4 {
-  margin: 0 0 8px;
+  /* 分组标题在面板内滚动时吸顶，避免标题被滚动边缘裁掉一半 */
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 10px 0 8px;
+  padding: 4px 0 6px;
+  background: var(--bg-primary);
   font-size: 12px;
   font-weight: 600;
   color: var(--text-secondary);
 }
+.math-symbol-group:first-child h4, .chem-template-group:first-child h4 { margin-top: 2px; }
 .math-symbol-grid {
   display: flex;
   flex-wrap: wrap;
