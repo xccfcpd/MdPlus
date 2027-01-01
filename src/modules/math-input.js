@@ -362,6 +362,31 @@
         const cur = this.cm.getCursor();
         return isInsideMathLine(this.cm.getLine(cur.line) || '', cur.ch);
       },
+      // 块级公式模板插入：复用「围栏外移 + 前后空行」规则，光标定位到 $0 / 第一对 {} 内
+      _insertBlockWithTemplate(template) {
+        const cm = this.cm;
+        if (!cm) return '';
+        let cursor = cm.getCursor();
+        const fenceEnd = typeof this._fenceBlockEndAt === 'function' ? this._fenceBlockEndAt(cursor.line) : -1;
+        if (fenceEnd !== -1) {
+          const at = Math.min(fenceEnd, Math.max(0, cm.lineCount() - 1));
+          cursor = { line: at, ch: (cm.getLine(at) || '').length };
+          if (typeof this.setStatus === 'function') this.setStatus(this.t('blockInsertedOutsideFence'));
+        }
+        const line = cm.getLine(cursor.line) || '';
+        const prefix = line.trim() !== '' ? '\n\n' : '';
+        const expanded = expandTemplate(template, '');
+        const text = expanded.text;
+        cm.replaceRange(prefix + text + '\n\n', cursor);
+        const before = (prefix + text).slice(0, prefix.length + expanded.cursorOffset);
+        const lines = before.split('\n');
+        const pos = lines.length === 1
+          ? { line: cursor.line, ch: lines[0].length }
+          : { line: cursor.line + lines.length - 1, ch: lines[lines.length - 1].length };
+        cm.setCursor(pos);
+        if (typeof cm.focus === 'function') cm.focus();
+        return text;
+      },
       // 符号面板项插入：已处于数学环境内直接插原样；否则 inline 自动包 $...$，块级模板包 $$...$$
       insertMathPaletteItem(item) {
         if (!this.cm || !item) return '';
@@ -370,7 +395,7 @@
           return this._replaceWithTemplate(tex, undefined, undefined, true);
         }
         if (item.block || /\n/.test(tex)) {
-          return this._replaceWithTemplate('$$\n' + tex + '\n$$', undefined, undefined, false);
+          return this._insertBlockWithTemplate('$$\n' + tex + '\n$$');
         }
         const hasMarker = tex.includes('$0');
         const wrapped = '$' + tex + (hasMarker ? '' : '$0') + '$';

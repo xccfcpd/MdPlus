@@ -272,6 +272,30 @@ test('format: 围栏未闭合（写到一半）时插入点退到文末，同样
   } finally { cleanup(w); }
 });
 
+test('format: 块插入后自动补空行，光标落在块下方空行（可直接继续输入）', async () => {
+  const { w, ed } = await makeEditor();
+  try {
+    setContent(ed, '前文');
+    ed.cm.setCursor({ line: 0, ch: 2 });
+    ed.executeMenuAction('insert-mermaid');
+    const text = ed.cm.getValue();
+    assert.ok(text.startsWith('前文\n\n```mermaid'), '块前应有空行: ' + JSON.stringify(text));
+    assert.ok(text.endsWith('```\n\n'), '块后应补空行: ' + JSON.stringify(text));
+    // 无 cursorOffset 的块模板（如 TOC）：光标应停在块下方的空行
+    setContent(ed, '前文');
+    ed.cm.setCursor({ line: 0, ch: 2 });
+    ed.executeMenuAction('insert-toc');
+    assert.ok(ed.cm.getValue().endsWith('[TOC]\n\n'), 'TOC 后应补空行');
+    assert.strictEqual(ed.cm.getLine(ed.cm.getCursor().line), '', '光标应停在块下方的空行');
+    // 图片块同样前后留空行
+    ed.cm.setValue('前段');
+    ed.cm.setCursor({ line: 0, ch: 2 });
+    ed.insertImageBlock('![a](a.png)');
+    assert.strictEqual(ed.cm.getValue(), '前段\n\n![a](a.png)\n\n');
+    assert.strictEqual(ed.cm.getLine(ed.cm.getCursor().line), '', '图片块后光标应停在空行');
+  } finally { cleanup(w); }
+});
+
 test('format: 光标在普通正文内 → 插入行为不变（不误改既有语义）', async () => {
   const { w, ed } = await makeEditor();
   try {

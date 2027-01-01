@@ -96,7 +96,8 @@ test('math input: Tab 片段展开与符号面板插入（withEditor）', async 
     ed.cm.setValue('');
     ed.insertMathPaletteItem({ tex: '\\begin{cases}\n$0 & \\\\\n & \n\\end{cases}', block: true });
     assert.ok(ed.cm.getValue().startsWith('$$\n\\begin{cases}'), '块级模板应包 $$');
-    assert.ok(ed.cm.getValue().endsWith('\n$$'));
+    assert.ok(ed.cm.getValue().endsWith('\n$$\n\n'), '块级模板后应留一个空行: ' + JSON.stringify(ed.cm.getValue()));
+    assert.strictEqual(ed.cm.getCursor().line, 2, '光标应落在分段函数模板的 $0 占位行（第 3 行）');
   });
 });
 

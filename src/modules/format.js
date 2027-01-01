@@ -37,12 +37,16 @@
         const prevLine = cursor.line > 0 ? this.cm.getLine(cursor.line - 1) : '';
         let prefix = '';
         let addedLines = 0;
-        if (cursor.ch > 0 || (cursor.line > 0 && prevLine.trim() !== '')) {
+        if (cursor.ch > 0) {
+          prefix = '\n\n';
+          addedLines = 2;
+        } else if (cursor.line > 0 && prevLine.trim() !== '') {
           prefix = '\n';
           addedLines = 1;
         }
-        this.cm.replaceRange(prefix + text + '\n' + afterText, cursor, { line: cursor.line, ch: line.length });
-        this.cm.setCursor({ line: cursor.line + addedLines + 1, ch: 0 });
+        // 图片属于块级内容：前后留空行，确保与上下正文分离（Markdown 段落独立渲染）
+        this.cm.replaceRange(prefix + text + '\n\n' + afterText, cursor, { line: cursor.line, ch: line.length });
+        this.cm.setCursor({ line: cursor.line + addedLines + 2, ch: 0 });
         this.cm.focus();
       },
       handleTaskCheckboxToggle(checkbox) {
@@ -456,7 +460,9 @@
         const needNewline = line.trim() !== '';
         const prefix = needNewline ? '\n\n' : '';
         const addedLines = needNewline ? 2 : 0;
-        this.cm.replaceRange(prefix + text + '\n', cursor);
+        // 块级插入结束后补一个空行，光标落在块下方的空行：
+        // 这样继续打字不会紧贴闭合围栏/$$ 破坏块，也能与已有后续正文自然分段。
+        this.cm.replaceRange(prefix + text + '\n\n', cursor);
         if (cursorOffset !== undefined) {
           const before = text.substring(0, cursorOffset);
           const lastNewline = before.lastIndexOf('\n');
@@ -465,7 +471,7 @@
           this.cm.setCursor({ line: targetLine, ch: targetCh });
         } else {
           const lines = text.split('\n');
-          this.cm.setCursor({ line: cursor.line + addedLines + lines.length - 1, ch: lines[lines.length - 1].length });
+          this.cm.setCursor({ line: cursor.line + addedLines + lines.length, ch: 0 });
         }
         this.cm.focus();
       },
