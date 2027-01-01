@@ -2280,12 +2280,16 @@
         if (!nm) continue;
         const at = parseCoord(nm[2]);
         if (!at) continue;
-        const st2 = tikzOptions((nm[1] || '') + ',' + (nm[3] || ''));
+        // 关键：\node[above] at (x,y) {...} 的 `[above]` 已在上方被 optStr 吃掉，
+        // nm[1] 为空。必须把 optStr 一并纳入选项，否则 above/below/left/right 锚点
+        // 完全失效、标签落回默认 middle（dy=4），压在键端上。
+        const nodeOpts = (optStr || '') + ',' + (nm[1] || '') + ',' + (nm[3] || '');
+        const st2 = tikzOptions(nodeOpts);
         let anchor = 'middle';
-        if (/\babove\b/i.test(nm[1] || '') || /\babove\b/i.test(nm[3] || '')) anchor = 'above';
-        else if (/\bbelow\b/i.test(nm[1] || '') || /\bbelow\b/i.test(nm[3] || '')) anchor = 'below';
-        else if (/\bleft\b/i.test(nm[1] || '')) anchor = 'left';
-        else if (/\bright\b/i.test(nm[1] || '')) anchor = 'right';
+        if (/\babove\b/i.test(nodeOpts)) anchor = 'above';
+        else if (/\bbelow\b/i.test(nodeOpts)) anchor = 'below';
+        else if (/\bleft\b/i.test(nodeOpts)) anchor = 'left';
+        else if (/\bright\b/i.test(nodeOpts)) anchor = 'right';
         const runs = tikzTextRuns(nm[4]);
         items.push({ kind: 'text', at: at, text: runs.map((r) => r.text).join('').trim(), runs, color: st2.color, font: st2.font, anchor: anchor });
         continue;

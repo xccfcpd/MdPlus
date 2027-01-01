@@ -43,6 +43,33 @@ test('chem templates: 覆盖初高中常见有机/无机结构模板', () => {
   }
 });
 
+test('chem templates: 独立 \\node[above|below|left|right] 锚点必须生效，标签与键端保持间距（防遮挡回归）', () => {
+  const get = (id) => DC.tikzToSvg(C.CHEM_STRUCTURE_TEMPLATES.find((t) => t.id === id).tikz);
+  // 甲苯：顶部 CH_{3} 基线应明显高于顶部键端
+  const tol = get('toluene');
+  const tolText = /<text x="([\d.]+)" y="([\d.]+)"/.exec(tol);
+  const tolBond = /<path d="M([\d.]+) ([\d.]+) L\1 ([\d.]+)"/.exec(tol);
+  assert.ok(tolText && tolBond);
+  assert.ok(Number(tolBond[3]) - Number(tolText[2]) >= 10,
+    '顶部标签基线应至少高于键端 10px，实际: bond=' + tolBond[3] + ' text=' + tolText[2]);
+
+  // 邻二甲苯：右侧 CH_{3} 应为 text-anchor="start" 且起点在键端右侧 ≥8px
+  const oxy = get('o-xylene');
+  const sideBond = /<path d="M([\d.]+) ([\d.]+) L([\d.]+) ([\d.]+)"/.exec(oxy.split('<path')[4] || oxy);
+  const rightText = /<text x="([\d.]+)" y="([\d.]+)"[^>]*text-anchor="start"/.exec(oxy);
+  assert.ok(rightText, '右侧取代基应为 start 锚点（不能被 optStr 吞掉 [right]）');
+  assert.ok(Number(rightText[1]) >= 97 + 8, '右侧标签 x 应在键端右侧: ' + rightText[1]);
+  void sideBond;
+
+  // 丙酮：羰基 O 的基线应在双键下端之下 ≥18px（保持 ≥8px 视觉间隙）
+  const ace = get('acetone');
+  const aceText = /<text x="[\d.]+" y="([\d.]+)"/.exec(ace);
+  const aceLine = /<path d="M[\d.]+ [\d.]+ L[\d.]+ ([\d.]+)"/.exec(ace.split('</path>')[2] || ace);
+  assert.ok(aceText && aceLine);
+  assert.ok(Number(aceText[1]) - Number(aceLine[1]) >= 18,
+    'O 标签应位于双键下方且留足间隙: text=' + aceText[1] + ' bond=' + aceLine[1]);
+});
+
 test('chem templates: 全部模板在当前 TikZ 子集中可渲染且不触发未支持语法提示', () => {
   for (const t of C.CHEM_STRUCTURE_TEMPLATES) {
     const svg = DC.tikzToSvg(t.tikz);
