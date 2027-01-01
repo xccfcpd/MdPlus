@@ -2470,12 +2470,12 @@
         let dx = 0;
         let dy = 4;
         let anchor = 'middle';
-        // 上/下/左/右锚点的留白：化学结构模板的取代基标签（CH3/OH/NO2...）贴着键端，
-        // 留白太小会压住键线（用户实测截图反馈），统一加大到 ≥10px 的视觉间隙。
-        if (it.anchor === 'above') dy = -13;
-        else if (it.anchor === 'below') dy = 21;
-        else if (it.anchor === 'left') { anchor = 'end'; dx = -10; }
-        else if (it.anchor === 'right') { anchor = 'start'; dx = 10; }
+        // 上/下/左/右锚点的留白：兼顾「不压键线」与「不过分疏离」，
+        // 与化学结构模板的取代基键端配合后保持约 6~7px 的视觉间隙。
+        if (it.anchor === 'above') dy = -10;
+        else if (it.anchor === 'below') dy = 17;
+        else if (it.anchor === 'left') { anchor = 'end'; dx = -7; }
+        else if (it.anchor === 'right') { anchor = 'start'; dx = 7; }
         const fs = it.font || 13;
         g.push('<text x="' + (X(it.at.x) + dx).toFixed(2) + '" y="' + (Y(it.at.y) + dy).toFixed(2) + '" font-size="' + fs + '" text-anchor="' + anchor + '" fill="' + (it.color || 'currentColor') + '">' + tikzRunsHtml(it) + '</text>');
       }
