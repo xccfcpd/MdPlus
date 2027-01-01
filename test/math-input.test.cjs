@@ -116,7 +116,7 @@ test('math dialogs: 符号面板与化学结构模板面板分组渲染、点击
     ed.cm.setValue('');
     acetic.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
     const val = ed.cm.getValue();
-    assert.ok(val.includes('```tikz') && val.includes('\\node[right] at (0.82,0.48) {OH};'), '应插入乙酸的 TikZ 代码: ' + val.slice(0, 120));
+    assert.ok(val.includes('```tikz') && val.includes('\\node[right] at (0.94,0.555) {OH};'), '应插入乙酸的 TikZ 代码: ' + val.slice(0, 140));
     ed.closeChemTemplates();
     assert.strictEqual(chemDlg.classList.contains('hidden'), true, '关闭后应隐藏');
 
