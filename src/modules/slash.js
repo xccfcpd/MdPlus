@@ -42,9 +42,8 @@
           { action: 'insert-tikz', label: 'TikZ 绘图', hint: '```tikz', keywords: ['tikz', 'pgf', 'latex', 'huitu', 'shapes'] },
           { action: 'insert-plot', label: '函数绘图', hint: '```plot', keywords: ['plot', 'gnuplot', 'hanshu', 'quxian', 'curve'] },
           { action: 'insert-markmap', label: '思维导图', hint: '```markmap', keywords: ['markmap', 'mindmap', 'siwei', 'daotu', 'naotu'] },
-          // 数学增强：公式自动编号（\label / \eqref）与 siunitx 物理量
-          { action: 'insert-math-numbered', label: '编号公式', hint: '$$ \\label', keywords: ['math', 'label', 'eqref', 'bianhao', 'gongshi'] },
-          { action: 'insert-siunitx', label: '物理量 (siunitx)', hint: '\\SI', keywords: ['siunitx', 'si', 'unit', 'wuli', 'danwei'] },
+          // 数学增强的编号公式 / siunitx 入口已收口到「公式」菜单（避免与数学公式重复）；
+          // 斜杠面板保留「数学公式」与「公式符号面板」两个入口
           // Admonition（MkDocs 风格 !!! 语法）
           { action: 'insert-admonition', label: 'Admonition 提示', hint: '!!! note', keywords: ['admonition', 'note', 'tishi', 'callout'] },
           { action: 'insert-admonition-collapsible', label: 'Admonition 折叠', hint: '??? note', keywords: ['admonition', 'collapse', 'zhedie', 'details'] },
@@ -269,7 +268,6 @@
           'insert-link', 'insert-image', 'insert-bold', 'insert-italic', 'insert-inline-code',
           'insert-hr', 'insert-toc', 'insert-math-block', 'open-math-symbols', 'open-chem-templates', 'insert-mermaid',
           'insert-plantuml', 'insert-d2', 'insert-tikz', 'insert-plot', 'insert-markmap',
-          'insert-math-numbered', 'insert-siunitx',
           'insert-admonition', 'insert-admonition-collapsible',
           'insert-callout-note', 'insert-callout-tip', 'insert-callout-warning', 'insert-callout-important', 'insert-callout-caution',
           'insert-strikethrough', 'insert-highlight',
