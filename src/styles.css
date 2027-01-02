@@ -5941,7 +5941,7 @@ body.custom-bg-active #preview {
 .chem-template-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-  gap: 8px;
+  gap: 10px;
 }
 .chem-template-btn {
   padding: 8px 10px;
@@ -5959,6 +5959,74 @@ body.custom-bg-active #preview {
   border-color: var(--accent-color);
   color: var(--accent-color);
 }
+/* 化学模板卡片：上方结构缩略图，下方名称 */
+.chem-template-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 8px 8px 9px;
+}
+.chem-template-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 96px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.chem-template-thumb svg {
+  max-width: 100%;
+  max-height: 90px;
+  width: auto;
+  height: auto;
+}
+.chem-template-label {
+  font-size: 12px;
+  font-weight: 500;
+}
+/* 符号面板搜索框 */
+.math-symbol-search {
+  width: calc(100% - 32px);
+  margin: 10px 16px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 13px;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+}
+.math-symbol-search:focus { outline: 2px solid var(--accent-color); outline-offset: -1px; }
+/* 诊断行内的一键修复按钮 */
+.math-diag-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 4px;
+}
+.math-diag-row .math-diag-item { flex: 1 1 auto; width: auto; margin: 0; }
+.math-diag-fix {
+  flex: 0 0 auto;
+  margin-top: 3px;
+  padding: 4px 8px;
+  border: 1px solid var(--accent-color);
+  border-radius: 4px;
+  background: var(--accent-subtle);
+  color: var(--accent-color);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.math-diag-fix:hover { background: var(--accent-color); color: var(--accent-text); }
+/* 补全列表 KaTeX 小预览 */
+.cm-latex-pv { display: inline-block; margin-right: 8px; vertical-align: middle; font-size: 0.95em; }
+.cm-latex-pv-label { font-size: 12px; color: var(--text-secondary); }
 
 /* ===== 公式诊断入口与面板 ===== */
 .math-diagnostics-btn {

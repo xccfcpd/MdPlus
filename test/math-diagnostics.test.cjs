@@ -47,12 +47,12 @@ test('collectMathDiagnostics: 识别未知命令、解析错误、未渲染公�
   assert.ok(unknown, '应识别未识别命令 \\foo: ' + JSON.stringify(diags));
   assert.strictEqual(unknown.line, 1);
 
-  const parse = find('parse', 'KaTeX 解析错误');
-  assert.ok(parse, '应识别 KaTeX 解析错误 $x^$: ' + JSON.stringify(diags));
+  const parse = find('parse', '上标');
+  assert.ok(parse, '应将 KaTeX 解析错误 $x^$ 转成人话（上标提示）: ' + JSON.stringify(diags));
   assert.strictEqual(parse.line, 3);
 
-  const unrendered = find('parse', '公式未渲染');
-  assert.ok(unrendered, '应识别未渲染的 $\\frac{$: ' + JSON.stringify(diags));
+  const unrendered = find('parse', '右花括号');
+  assert.ok(unrendered, '应将 $\\frac{$ 诊断为缺少右花括号: ' + JSON.stringify(diags));
   assert.strictEqual(unrendered.line, 5);
 
   const delim = find('delimiter', '$$');

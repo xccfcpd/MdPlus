@@ -172,12 +172,31 @@
   ];
 
   // 补全列表：片段 + 符号组里所有含 \command 的项
+  const SNIPPET_PREVIEW = {
+    '\\frac': '\\frac{a}{b}', '\\sqrt': '\\sqrt{x}', '\\ce': '\\ce{H2O}', '\\pu': '\\pu{123 kJ}',
+    '\\SI': '\\SI{9.8}{m/s}', '\\qty': '\\qty{9.8}{N}', '\\si': '\\mathrm{m/s}', '\\text': 'x+\\text{中文}',
+    '\\vec': '\\vec{v}', '\\hat': '\\hat{x}', '\\overline': '\\overline{A}', '\\ket': '\\ket{\\psi}',
+    '\\bra': '\\bra{\\psi}', '\\braket': '\\langle a|b\\rangle', '\\dv': '\\frac{\\mathrm{d}y}{\\mathrm{d}x}',
+    '\\pdv': '\\frac{\\partial f}{\\partial x}', '\\abs': '|x|', '\\norm': '\\|v\\|', '\\vb': '\\mathbf{E}',
+    '\\grad': '\\nabla f', '\\curl': '\\nabla\\times\\mathbf{B}', '\\operatorname': '\\operatorname{sinc}',
+  };
   const COMPLETIONS = [];
   const _seenCmd = new Set();
+  function _completionPreview(cmd, template) {
+    if (SNIPPET_PREVIEW[cmd]) return SNIPPET_PREVIEW[cmd];
+    const t = String(template || cmd).replace(/\$0/g, '');
+    // 含环境换行的模板不适合缩略渲染，退化为命令本身预览（无法渲染时自动回退文字）
+    if (t.includes('\n')) return cmd;
+    if (t.includes('{}')) {
+      if (/\\[a-zA-Z]+\{\}\{\}/.test(t)) return t.replace('{}', 'a').replace('{}', 'b');
+      return t.replace('{}', 'x');
+    }
+    return t;
+  }
   function _addCompletion(cmd, label, template) {
     if (!cmd || _seenCmd.has(cmd)) return;
     _seenCmd.add(cmd);
-    COMPLETIONS.push({ cmd: cmd, label: label || cmd, template: template || cmd });
+    COMPLETIONS.push({ cmd: cmd, label: label || cmd, template: template || cmd, preview: _completionPreview(cmd, template) });
   }
   for (const s of SNIPPET_DEFS) _addCompletion(s.cmd, s.cmd + '  ' + s.label, s.template);
   for (const g of SYMBOL_GROUPS) {
@@ -207,10 +226,255 @@
     return exact.concat(starts).slice(0, 80);
   }
 
+  function _previewPost() {
+    if (typeof PreviewPost !== 'undefined' && PreviewPost) return PreviewPost;
+    if (typeof window !== 'undefined' && window.PreviewPost) return window.PreviewPost;
+    if (typeof global !== 'undefined' && global.PreviewPost) return global.PreviewPost;
+    return null;
+  }
+
+  // 用户在「设置 → 全局 LaTeX 宏定义」中写的 \newcommand 也参与补全
+  function buildUserMacroCompletions(macroText) {
+    const pp = _previewPost();
+    if (!pp || typeof pp.parseUserMacros !== 'function') return [];
+    const map = pp.parseUserMacros(macroText || '');
+    const out = [];
+    for (const name of Object.keys(map)) {
+      const body = String(map[name]);
+      const args = new Set();
+      const re = /#([1-9])/g;
+      let mm;
+      while ((mm = re.exec(body)) !== null) { args.add(Number(mm[1])); }
+      const maxArg = args.size ? Math.max(...args) : 0;
+      let suffix = '';
+      for (let i = 1; i <= maxArg; i++) suffix += (i === 1 ? '{$0}' : '{}');
+      out.push({
+        cmd: name,
+        text: name,
+        label: name + '  自定义宏',
+        template: suffix ? (name + suffix) : (name + '$0'),
+        preview: null, // 自定义宏体可能含 #1，KaTeX 直接渲染宏名即可（或回退文字）
+      });
+    }
+    return out;
+  }
+
+  const ENV_COMPLETIONS = [
+    { v: 'pmatrix', label: 'pmatrix 圆括号矩阵', hint: '矩阵 p' }, { v: 'bmatrix', label: 'bmatrix 方括号矩阵', hint: '矩阵 b' },
+    { v: 'vmatrix', label: 'vmatrix 行列式', hint: '行列式' }, { v: 'matrix', label: 'matrix 无括号矩阵', hint: '' },
+    { v: 'cases', label: 'cases 分段函数', hint: '分段' }, { v: 'aligned', label: 'aligned 多行对齐', hint: '对齐' },
+    { v: 'gathered', label: 'gathered 多行居中', hint: '' }, { v: 'align', label: 'align 多行对齐编号', hint: '' },
+    { v: 'array', label: 'array 数组', hint: '' }, { v: 'Bmatrix', label: 'Bmatrix 花括号矩阵', hint: '' },
+    { v: 'Vmatrix', label: 'Vmatrix 双线矩阵', hint: '' }, { v: 'smallmatrix', label: 'smallmatrix 小型矩阵', hint: '' },
+  ];
+
+  const UNIT_COMPLETIONS = [
+    { v: 'm', label: 'm 米', hint: 'metre 米' }, { v: 'cm', label: 'cm 厘米', hint: '' }, { v: 'mm', label: 'mm 毫米', hint: '' },
+    { v: 'km', label: 'km 千米', hint: '' }, { v: 's', label: 's 秒', hint: '秒' }, { v: 'ms', label: 'ms 毫秒', hint: '' },
+    { v: 'h', label: 'h 小时', hint: '小时' }, { v: 'kg', label: 'kg 千克', hint: '千克' }, { v: 'g', label: 'g 克', hint: '克' },
+    { v: 'mol', label: 'mol 摩尔', hint: '摩尔' }, { v: 'K', label: 'K 开尔文', hint: '' }, { v: 'A', label: 'A 安培', hint: '安培' },
+    { v: 'N', label: 'N 牛顿', hint: '牛顿 力' }, { v: 'J', label: 'J 焦耳', hint: '焦耳 能量' }, { v: 'W', label: 'W 瓦特', hint: '瓦特 功率' },
+    { v: 'Pa', label: 'Pa 帕斯卡', hint: '帕斯卡 压强' }, { v: 'V', label: 'V 伏特', hint: '伏特 电压' }, { v: 'Hz', label: 'Hz 赫兹', hint: '频率' },
+    { v: '\\Omega', label: '\\Omega 欧姆', hint: '欧姆 电阻' }, { v: '\\mathrm{m/s}', label: 'm/s 速度', hint: '速度 m/s' },
+    { v: '\\mathrm{m/s^{2}}', label: 'm/s² 加速度', hint: '加速度 m/s2' }, { v: '\\mathrm{kg\\cdot m/s^{2}}', label: 'kg·m/s² 力的单位', hint: 'kg' },
+    { v: '\\mathrm{kJ/mol}', label: 'kJ/mol 摩尔焓变', hint: '千焦 每摩尔' }, { v: '\\mathrm{mol/L}', label: 'mol/L 浓度', hint: '浓度' },
+    { v: '\\celsius', label: '\\celsius 摄氏度 ℃', hint: '摄氏 温度' }, { v: '\\degree', label: '\\degree 角度 °', hint: '角度' },
+    { v: '\\percent', label: '\\percent 百分号 %', hint: '百分' }, { v: '\\kWh', label: '\\kWh 千瓦时', hint: '电度' },
+    { v: '\\eV', label: '\\eV 电子伏特', hint: '能量 ev' }, { v: 'nm', label: 'nm 纳米（波长）', hint: '纳米 波长' },
+    { v: '\\metre', label: '\\metre 米', hint: 'metre' }, { v: '\\second', label: '\\second 秒', hint: 'second' },
+    { v: '\\kilo\\gram', label: '\\kilo\\gram 千克', hint: '' }, { v: '\\milli\\second', label: '\\milli\\second 毫秒', hint: '' },
+  ];
+
+  const CHEM_COMPLETIONS = [
+    { v: 'H2O', label: 'H2O 水', hint: 'shui water' }, { v: 'CO2', label: 'CO2 二氧化碳', hint: 'eryanghuatan' },
+    { v: 'O2', label: 'O2 氧气', hint: 'yangqi' }, { v: 'H2', label: 'H2 氢气', hint: 'qingqi' },
+    { v: 'N2', label: 'N2 氮气', hint: 'danqi' }, { v: 'H2SO4', label: 'H2SO4 硫酸', hint: 'liusuan' },
+    { v: 'HCl', label: 'HCl 盐酸/氯化氢', hint: 'yansuan' }, { v: 'NaOH', label: 'NaOH 氢氧化钠', hint: 'qingyanghuana' },
+    { v: 'CaCO3', label: 'CaCO3 碳酸钙', hint: 'tansuangai' }, { v: 'NaCl', label: 'NaCl 氯化钠', hint: '食盐' },
+    { v: 'Na+', label: 'Na+ 钠离子', hint: '钠离子' }, { v: 'Cl-', label: 'Cl- 氯离子', hint: '氯离子' },
+    { v: 'OH-', label: 'OH- 氢氧根', hint: '氢氧根' }, { v: 'H+', label: 'H+ 氢离子', hint: '氢离子' },
+    { v: 'SO4^2-', label: 'SO4^2- 硫酸根', hint: '硫酸根' }, { v: 'CO3^2-', label: 'CO3^2- 碳酸根', hint: '碳酸根' },
+    { v: 'NH4+', label: 'NH4+ 铵根', hint: '铵根' }, { v: 'Fe^3+', label: 'Fe^3+ 铁离子', hint: '铁离子' },
+    { v: 'Fe^2+', label: 'Fe^2+ 亚铁离子', hint: '亚铁' }, { v: 'Cu^2+', label: 'Cu^2+ 铜离子', hint: '铜离子' },
+    { v: 'CH3COOH', label: 'CH3COOH 乙酸', hint: '乙酸 醋酸' }, { v: 'C2H5OH', label: 'C2H5OH 乙醇', hint: '乙醇 酒精' },
+    { v: 'CH4', label: 'CH4 甲烷', hint: '甲烷' }, { v: 'NH3', label: 'NH3 氨气', hint: '氨气' },
+    { v: '->', label: '-> 反应箭头 →', hint: '箭头' }, { v: '<=>', label: '<=> 可逆反应 ⇌', hint: '可逆 平衡' },
+  ];
+
+  // 上下文补全（纯函数，便于单测）：返回 { kind, fromCh, items } | null。
+  // fromCh 为替换范围左边界（当前行上的 ch 值），items[].template 为插入模板（$0 标光标位置）。
+  function computeContextCompletions(content, lineText, ch, settings) {
+    const line = String(lineText || '');
+    const before = line.slice(0, Math.max(0, Math.min(line.length, ch)));
+    const opts = settings || {};
+
+    // 1) \eqref{ / \ref{ / \cref{ 等内部：补全本文档所有 \label{...}
+    const refM = /\\(?:eqref|ref|cref|Cref|autoref)\s*\{([^{}]*)$/.exec(before);
+    if (refM) {
+      const q = refM[1].trim().toLowerCase();
+      const labels = [];
+      const seen = new Set();
+      const re = /\\label\s*\{([^{}]*)\}/g;
+      let m;
+      while ((m = re.exec(String(content || ''))) !== null) {
+        const name = m[1].trim();
+        if (name && !seen.has(name)) { seen.add(name); labels.push(name); }
+      }
+      const filtered = labels.filter((n) => !q || n.toLowerCase().includes(q)).slice(0, 30);
+      return {
+        kind: 'label',
+        fromCh: ch - refM[1].length,
+        items: filtered.map((n) => ({
+          text: n, label: n + '  (公式 ' + (labels.indexOf(n) + 1) + ')', template: n + '$0', preview: null,
+        })),
+      };
+    }
+
+    // 2) \begin{ 环境补全（补全自动带上 \end{...} 与中间光标）
+    const envM = /\\begin\s*\{([A-Za-z]*)$/.exec(before);
+    if (envM) {
+      const q = envM[1].toLowerCase();
+      const list = ENV_COMPLETIONS.filter((e) => !q || e.v.toLowerCase().startsWith(q));
+      return {
+        kind: 'env',
+        fromCh: ch - envM[1].length,
+        items: list.map((e) => ({
+          text: e.v, label: e.v + '  ' + e.label.split(' ').slice(1).join(' ') + '\\end{' + e.v + '}',
+          template: e.v + '}\n$0\n\\end{' + e.v + '}',
+          preview: e.v.indexOf('cases') >= 0 ? '\\begin{cases}a&b\\\\c&d\\end{cases}' : '\\begin{matrix}a&b\\\\c&d\\end{matrix}',
+        })),
+      };
+    }
+
+    // 3) \SI{值}{单位} / \si{ / \unit{ 内部单位补全
+    let unitQ = null;
+    const unitSecond = /\\(?:SI|qty)\s*\{(?:[^{}]*)\}\s*\{([^{}]*)$/.exec(before);
+    if (unitSecond) unitQ = unitSecond[1];
+    else {
+      const unitFirst = /\\(?:si|unit)\s*\{([^{}]*)$/.exec(before);
+      if (unitFirst) unitQ = unitFirst[1];
+    }
+    if (unitQ !== null) {
+      const q = unitQ.toLowerCase();
+      const list = UNIT_COMPLETIONS.filter((u) => !q || u.v.toLowerCase().includes(q) || u.label.toLowerCase().includes(q) || u.hint.toLowerCase().includes(q));
+      return {
+        kind: 'unit',
+        fromCh: ch - unitQ.length,
+        items: list.map((u) => ({ text: u.v, label: u.label, template: u.v + '$0', preview: u.v })),
+      };
+    }
+
+    // 4) \ce{ 内部化学式/离子/箭头补全
+    const chemM = /\\ce\s*\{([^{}]*)$/.exec(before);
+    if (chemM) {
+      const q = chemM[1].toLowerCase();
+      const list = CHEM_COMPLETIONS.filter((c) => !q || c.v.toLowerCase().startsWith(q) || c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q));
+      return {
+        kind: 'chem',
+        fromCh: ch - chemM[1].length,
+        items: list.map((c) => ({
+          text: c.v, label: c.label, template: c.v + '$0',
+          preview: c.v === '->' || c.v === '<=>' ? '\\ce{A ' + c.v + ' B}' : '\\ce{' + c.v + '}',
+        })),
+      };
+    }
+
+    // 5) 通用 \ 命令补全（合并用户自定义宏）
+    const cmdM = /\\[A-Za-z]*$/.exec(before);
+    if (cmdM) {
+      const p = cmdM[0].toLowerCase();
+      const base = buildLatexCompletions(cmdM[0]).map((c) => ({ text: c.cmd, label: c.label, template: c.template, preview: c.preview }));
+      const user = buildUserMacroCompletions(opts.mathMacros || '').filter((u) => u.cmd.toLowerCase().startsWith(p));
+      const items = user.concat(base.filter((b) => !user.some((u) => u.cmd === b.text)));
+      return { kind: 'command', prefix: cmdM[0], fromCh: ch - cmdM[0].length, items: items.slice(0, 80) };
+    }
+    return null;
+  }
+
+  // 模糊匹配未定义命令到相近命令名（Levenshtein 距离，长度相近时距离 ≤2 给出建议）
+  function levenshtein(a, b) {
+    const s = String(a), t = String(b);
+    const dp = new Array(t.length + 1);
+    for (let j = 0; j <= t.length; j++) dp[j] = j;
+    for (let i = 1; i <= s.length; i++) {
+      let prev = dp[0]; dp[0] = i;
+      for (let j = 1; j <= t.length; j++) {
+        const tmp = dp[j];
+        dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + (s[i - 1] === t[j - 1] ? 0 : 1));
+        prev = tmp;
+      }
+    }
+    return dp[t.length];
+  }
+
+  function suggestCommand(cmd) {
+    const s = String(cmd || '');
+    if (!/^\\[A-Za-z]{2,}$/.test(s)) return null;
+    const pool = new Set(COMPLETIONS.map((c) => c.cmd));
+    const pp = _previewPost();
+    if (pp && pp.PHYSICS_MACROS) for (const k of Object.keys(pp.PHYSICS_MACROS)) pool.add(k);
+    let best = null;
+    let bestD = 99;
+    const coreLen = s.slice(1).length;
+    const maxAllowed = coreLen <= 4 ? 1 : 2; // 短命令要求距离 ≤1，避免把 \foo 误建议成 \to
+    for (const cand of pool) {
+      if (cand === s) continue;
+      if (Math.abs(cand.length - s.length) > maxAllowed) continue;
+      const d = levenshtein(s.slice(1).toLowerCase(), cand.slice(1).toLowerCase());
+      if (d < bestD || (d === bestD && best && cand.length < best.length)) { best = cand; bestD = d; }
+    }
+    return bestD <= maxAllowed ? best : null;
+  }
+
+  // KaTeX 英文错误 → 中文原因 + 可选自动修复类型
+  function explainParseError(raw) {
+    const t = String(raw || '').replace(/^KaTeX parse error:\s*/i, '');
+    let fixType = null;
+    let msg;
+    if (/Expected group after '\^'|Expected group after \^/.test(t)) {
+      msg = '上标 ^ 后面需要用 {…} 包住内容，例如 x^{2}';
+      fixType = 'wrap-sup';
+    } else if (/Expected group after '_'|Expected group after _/.test(t)) {
+      msg = '下标 _ 后面需要用 {…} 包住内容，例如 x_{1}';
+      fixType = 'wrap-sub';
+    } else if (/Double superscript/i.test(t)) {
+      msg = '同一位置出现连续上标（如 x^a^b），请合并或加分隔';
+      fixType = 'merge-sup';
+    } else if (/Double subscript/i.test(t)) {
+      msg = '同一位置出现连续下标（如 x_a_b），请合并或加分隔';
+      fixType = 'merge-sub';
+    } else if (/Undefined control sequence/.test(t)) {
+      msg = '未识别的命令或宏（可在 设置 → 全局 LaTeX 宏定义 中补充）';
+    } else if (/Expected group/.test(t)) {
+      msg = '命令后面缺少 {参数}，请用花括号包住参数';
+      fixType = 'wrap-sup';
+    } else {
+      // 去掉 position 提示尾巴，保留核心原因
+      msg = '公式语法有误：' + t.replace(/ at position \d+:[\s\S]*$/, '').replace(/:\s*x.*$/, '');
+    }
+    return { message: msg, fixType: fixType, raw: t };
+  }
+
   // 转义 DOM 文本（局部实现，避免依赖 app 方法）
   function esc(s) {
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
+
+  // 化学模板缩略 SVG 缓存（tikzToSvg 为同步纯函数，只计算一次）
+  const CHEM_THUMB_CACHE = new Map();
+  function chemThumbSvg(t) {
+    if (CHEM_THUMB_CACHE.has(t.id)) return CHEM_THUMB_CACHE.get(t.id);
+    let svg = '';
+    try {
+      if (typeof DiagramConverters !== 'undefined' && DiagramConverters.tikzToSvg) {
+        svg = DiagramConverters.tikzToSvg(t.tikz) || '';
+      }
+    } catch (_) { svg = ''; }
+    CHEM_THUMB_CACHE.set(t.id, svg);
+    return svg;
+  }
+
+  const RECENT_KEY = 'tizumark-math-recent-symbols';
 
   const mixin = {
       initMathTools() {
@@ -234,8 +498,16 @@
             e.preventDefault();
             const g = SYMBOL_GROUPS.find((x) => x.id === btn.dataset.symGroup);
             const item = g && g.items[Number(btn.dataset.symIndex)];
-            if (item) this.insertMathPaletteItem(item);
+            if (item) {
+              this._recordRecentSymbol(g.id, item.tex);
+              this.insertMathPaletteItem(item);
+            }
           });
+        }
+        const searchInput = document.getElementById('math-symbol-search');
+        if (searchInput && !searchInput.dataset.bound) {
+          searchInput.dataset.bound = '1';
+          searchInput.addEventListener('input', () => this._renderMathSymbolBody(searchInput.value));
         }
         const chemBody = document.getElementById('chem-template-body');
         if (chemBody && !chemBody.dataset.bound) {
@@ -257,29 +529,32 @@
         if (this.cm && typeof CodeMirror !== 'undefined' && typeof CodeMirror.showHint === 'function') {
           if (!CodeMirror.hint) CodeMirror.hint = {};
           const self = this;
-          // show-hint 补全项插入：替换当前 \ 命令前缀为模板并定位光标
+          // show-hint 补全：先按上下文（标签/环境/单位/化学式/命令+用户宏）解析
           CodeMirror.hint.latex = (cm, options) => {
             const cur = cm.getCursor();
             const line = cm.getLine(cur.line) || '';
-            const before = line.slice(0, cur.ch);
-            const m = /\\[A-Za-z]*$/.exec(before);
-            if (!m) return null;
-            const list = buildLatexCompletions(m[0]);
-            if (!list.length) return null;
-            const from = { line: cur.line, ch: cur.ch - m[0].length };
+            const ctx = computeContextCompletions(cm.getValue(), line, cur.ch, {
+              mathMacros: (self.settings && self.settings.mathMacros) || '',
+            });
+            if (!ctx || !ctx.items.length) return null;
+            const from = { line: cur.line, ch: ctx.fromCh };
             return {
               from: from,
               to: cur,
-              list: list.map((c) => ({
-                displayText: c.label,
-                text: c.cmd,
-                hint: (cm2, data, completion) => {
-                  self._replaceWithTemplate(c.template, completion.from || data.from, completion.to || data.to, false);
-                  if (cm2.state && cm2.state.completionActive && typeof cm2.state.completionActive.close === 'function') {
-                    cm2.state.completionActive.close();
-                  }
-                },
-              })),
+              list: ctx.items.map((c) => {
+                const itemFrom = { line: cur.line, ch: ctx.fromCh };
+                return {
+                  displayText: c.label,
+                  text: c.text,
+                  render: (el) => self._renderCompletionItem(el, c),
+                  hint: (cm2, data) => {
+                    self._replaceWithTemplate(c.template, itemFrom, cm2.getCursor(), false);
+                    if (cm2.state && cm2.state.completionActive && typeof cm2.state.completionActive.close === 'function') {
+                      cm2.state.completionActive.close();
+                    }
+                  },
+                };
+              }),
             };
           };
           this._latexHintReady = true;
@@ -294,7 +569,8 @@
       _openLatexHint() {
         const cm = this.cm;
         if (!cm || !this._latexHintReady || !CodeMirror.hint || !CodeMirror.hint.latex) return;
-        const opts = { hint: CodeMirror.hint.latex, completeSingle: false, closeOnPick: true };
+        // 不因为输入 { [ / 而关闭：\eqref{...\SI{\ce{->} 等上下文补全需要这些字符继续过滤
+        const opts = { hint: CodeMirror.hint.latex, completeSingle: false, closeOnPick: true, closeCharacters: /[\s()<>;:,}]/ };
         try {
           if (typeof cm.showHint === 'function') cm.showHint(opts);
           else if (typeof CodeMirror.showHint === 'function') CodeMirror.showHint(cm, opts);
@@ -307,11 +583,34 @@
         if (cm.state && (cm.state.completionActive || cm.state.composing)) return;
         const cur = cm.getCursor();
         const line = cm.getLine(cur.line) || '';
-        const before = line.slice(0, cur.ch);
-        const m = /\\[A-Za-z]+$/.exec(before);
-        if (!m) return; // 只有反斜杠 + 至少一个字母才弹，避免刚敲 \ 时弹屏
-        if (!buildLatexCompletions(m[0]).length) return;
+        const ctx = computeContextCompletions(cm.getValue(), line, cur.ch, {
+          mathMacros: (this.settings && this.settings.mathMacros) || '',
+        });
+        if (!ctx || !ctx.items.length) return;
+        // 普通 \ 命令需至少一个字母才弹；标签/环境/单位/化学式上下文内则直接提供候选
+        if (ctx.kind === 'command' && (!ctx.prefix || ctx.prefix.length < 2)) return;
         this._openLatexHint();
+      },
+      _renderCompletionItem(el, c) {
+        if (!el) return;
+        el.textContent = '';
+        const doc = el.ownerDocument || document;
+        const kx = (typeof window !== 'undefined' && window.katex) || (typeof globalThis !== 'undefined' && globalThis.katex);
+        if (c.preview && kx && typeof kx.renderToString === 'function') {
+          try {
+            const pv = kx.renderToString(c.preview, { throwOnError: true, displayMode: false, strict: 'ignore' });
+            const left = doc.createElement('span');
+            left.className = 'cm-latex-pv';
+            left.innerHTML = pv;
+            const right = doc.createElement('span');
+            right.className = 'cm-latex-pv-label';
+            right.textContent = c.label;
+            el.appendChild(left);
+            el.appendChild(right);
+            return;
+          } catch (_) { /* 预览渲染失败时回退纯文本 */ }
+        }
+        el.textContent = c.label;
       },
       // 用模板替换 [from, to] 区间并按 $0 / {} 定位光标。
       // useSelection=true 时把原区间文本填入模板占位（符号面板/工具栏按钮）；false 时忽略旧文本（Tab 展开/补全）。
@@ -400,19 +699,69 @@
       },
       openMathSymbols() {
         const dlg = document.getElementById('math-symbol-dialog');
-        const body = document.getElementById('math-symbol-body');
-        if (!dlg || !body) return;
-        if (!body.dataset.rendered) {
-          body.innerHTML = SYMBOL_GROUPS.map((g) =>
-            '<section class="math-symbol-group"><h4>' + esc(g.title) + '</h4><div class="math-symbol-grid">' +
-            g.items.map((it, i) =>
-              '<button type="button" class="math-symbol-btn" data-sym-group="' + esc(g.id) + '" data-sym-index="' + i + '" title="' + esc(it.tip || it.tex || it.label) + '">' + esc(it.label) + '</button>'
-            ).join('') + '</div></section>'
-          ).join('');
-          body.dataset.rendered = '1';
-        }
+        if (!dlg) return;
+        const searchInput = document.getElementById('math-symbol-search');
+        if (searchInput) searchInput.value = '';
+        this._renderMathSymbolBody('');
         dlg.classList.remove('hidden');
         this._mathSymbolsOpen = true;
+      },
+      _getRecentSymbols() {
+        try {
+          const raw = localStorage.getItem(RECENT_KEY);
+          const arr = raw ? JSON.parse(raw) : [];
+          return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : [];
+        } catch (_) { return []; }
+      },
+      _recordRecentSymbol(groupId, tex) {
+        const key = groupId + '::' + tex;
+        const list = this._getRecentSymbols().filter((x) => x !== key);
+        list.unshift(key);
+        try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 10))); } catch (_) {}
+      },
+      _symbolBtnHtml(g, i) {
+        const it = g.items[i];
+        return '<button type="button" class="math-symbol-btn" data-sym-group="' + esc(g.id) + '" data-sym-index="' + i + '" title="' + esc(it.tip || it.tex || it.label) + '">' + esc(it.label) + '</button>';
+      },
+      _renderMathSymbolBody(query) {
+        const body = document.getElementById('math-symbol-body');
+        if (!body) return;
+        const q = String(query || '').trim().toLowerCase();
+        const parts = [];
+        const pushGroup = (title, entries) => {
+          if (!entries.length) return;
+          parts.push('<section class="math-symbol-group"><h4>' + esc(title) + '</h4><div class="math-symbol-grid">' +
+            entries.map(([g, i]) => this._symbolBtnHtml(g, i)).join('') + '</div></section>');
+        };
+        if (q) {
+          for (const g of SYMBOL_GROUPS) {
+            const entries = [];
+            g.items.forEach((it, i) => {
+              const hay = (it.label + ' ' + (it.tip || '') + ' ' + (it.tex || '') + ' ' + g.title).toLowerCase();
+              if (hay.includes(q)) entries.push([g, i]);
+            });
+            pushGroup(g.title, entries);
+          }
+          if (!parts.length) {
+            parts.push('<div class="math-diag-empty">没有找到匹配「' + esc(query) + '」的符号</div>');
+          }
+        } else {
+          const recent = this._getRecentSymbols();
+          if (recent.length) {
+            const entries = [];
+            for (const key of recent) {
+              const sep = key.indexOf('::');
+              const gid = sep >= 0 ? key.slice(0, sep) : '';
+              const tex = sep >= 0 ? key.slice(sep + 2) : '';
+              const g = SYMBOL_GROUPS.find((x) => x.id === gid);
+              const idx = g ? g.items.findIndex((it) => it.tex === tex) : -1;
+              if (g && idx >= 0 && !entries.some(([eg, ei]) => eg === g && ei === idx)) entries.push([g, idx]);
+            }
+            pushGroup('最近使用', entries);
+          }
+          for (const g of SYMBOL_GROUPS) pushGroup(g.title, g.items.map((_, i) => [g, i]));
+        }
+        body.innerHTML = parts.join('');
       },
       closeMathSymbols() {
         const dlg = document.getElementById('math-symbol-dialog');
@@ -434,7 +783,9 @@
           body.innerHTML = groups.map((g) =>
             '<section class="chem-template-group"><h4>' + esc(g.name) + '</h4><div class="chem-template-grid">' +
             g.items.map((t) =>
-              '<button type="button" class="chem-template-btn" data-chem-id="' + esc(t.id) + '" title="' + esc(t.label) + '">' + esc(t.label) + '</button>'
+              '<button type="button" class="chem-template-btn chem-template-card" data-chem-id="' + esc(t.id) + '" title="' + esc(t.label) + '">' +
+              '<span class="chem-template-thumb">' + chemThumbSvg(t) + '</span>' +
+              '<span class="chem-template-label">' + esc(t.label) + '</span></button>'
             ).join('') + '</div></section>'
           ).join('');
           body.dataset.rendered = '1';
@@ -475,6 +826,13 @@
         if (panel && !panel.dataset.bound) {
           panel.dataset.bound = '1';
           panel.addEventListener('click', (e) => {
+            const fixBtn = e.target.closest && e.target.closest('[data-diag-fix]');
+            if (fixBtn) {
+              e.preventDefault();
+              const fd = this._mathDiagList && this._mathDiagList[Number(fixBtn.dataset.diagFix)];
+              if (fd) this._applyMathDiagnosticFix(fd);
+              return;
+            }
             const item = e.target.closest && e.target.closest('[data-diag-index]');
             if (!item) return;
             const d = this._mathDiagList && this._mathDiagList[Number(item.dataset.diagIndex)];
@@ -485,12 +843,14 @@
       _collectMathDiagnostics(content, warnings) {
         const out = [];
         const seen = new Set();
-        const push = (type, message, line) => {
+        const push = (type, message, line, extra) => {
           const ln = (Number.isFinite(line) && line > 0) ? line : null;
           const key = type + '|' + message + '|' + ln;
           if (seen.has(key)) return;
           seen.add(key);
-          out.push({ type: type, message: message, line: ln });
+          const obj = { type: type, message: message, line: ln };
+          if (extra) Object.assign(obj, extra);
+          out.push(obj);
         };
         const root = this.preview;
         const lineOfEl = (el) => {
@@ -519,13 +879,28 @@
           }
           return best;
         };
+        // 计算花括号配平（忽略转义 \{ \}）
+        const braceDiff = (s) => {
+          let open = 0, close = 0;
+          for (let k = 0; k < s.length; k++) {
+            if (s[k] === '\\') { k++; continue; }
+            if (s[k] === '{') open++;
+            else if (s[k] === '}') close++;
+          }
+          return open - close;
+        };
         if (root && root.querySelectorAll) {
-          // 1) KaTeX 解析错误（throwOnError:false → .katex-error）
+          // 1) KaTeX 解析错误（throwOnError:false → .katex-error）：转成人话 + 给出修复类型
           root.querySelectorAll('.katex-error').forEach((el) => {
             const title = el.getAttribute('title') || el.textContent || 'KaTeX 解析错误';
-            push('parse', 'KaTeX 解析错误：' + String(title).replace(/^KaTeX parse error:\s*/i, ''), lineOfEl(el));
+            const info = explainParseError(title);
+            const ln = lineOfEl(el);
+            let fixType = info.fixType;
+            const lineText = (content && ln) ? content.split('\n')[ln - 1] : '';
+            if (fixType === null && lineText && braceDiff(lineText) > 0) fixType = 'balance-braces';
+            push('parse', info.message, ln, { fixType: fixType || null });
           });
-          // 2) 未识别命令：KaTeX 用 #cc0000 红字渲染未知命令（如 \foo），文本以反斜杠开头
+          // 2) 未识别命令：给出相近命令拼写建议 + 一键替换
           root.querySelectorAll('span').forEach((sp) => {
             if (sp.closest && (sp.closest('.katex-error') || sp.closest('.katex-mathml'))) return;
             const st = sp.getAttribute('style') || '';
@@ -533,7 +908,11 @@
             const txt = (sp.textContent || '').trim();
             if (!txt || txt[0] !== '\\') return;
             const hint = lineOfEl(sp);
-            push('unknown', '未识别的 LaTeX 命令：' + txt + '（请检查拼写，或在 设置 → 全局 LaTeX 宏定义 中补充）', findLineNear(txt, hint) || hint);
+            const sug = suggestCommand(txt);
+            const msg = '未识别的 LaTeX 命令：' + txt + (sug ? '（你是想写 ' + sug + ' 吗？）' : '（请检查拼写，或在 设置 → 全局 LaTeX 宏定义 中补充）');
+            push('unknown', msg, findLineNear(txt, hint) || hint, {
+              fixType: sug ? 'replace-command' : null, cmd: txt, suggest: sug,
+            });
           });
           // 3) 预览中残留的未渲染 $$（典型原因：$$ 块内出现空行导致配对中断）
           if (typeof document !== 'undefined' && typeof NodeFilter !== 'undefined') {
@@ -559,7 +938,12 @@
                 // 残留的行内 $...$（含反斜杠命令/上下标）：常见于括号未闭合或语法错误导致 KaTeX 未接管
                 const rm = /\$[^$\n]*(?:\\[A-Za-z]|[\^_])[^$\n]*\$/.exec(val);
                 if (rm) {
-                  push('parse', '公式未渲染：请检查 $...$ 内括号与 LaTeX 语法是否完整', findLineNear(rm[0], hint) || hint);
+                  const diff = braceDiff(rm[0]);
+                  const fixType = diff > 0 ? 'balance-braces' : (/\^[^\{]/.test(rm[0]) ? 'wrap-sup' : null);
+                  push('parse', diff > 0
+                    ? `公式缺少 ${diff} 个右花括号 }，括号未闭合导致未渲染`
+                    : '公式未渲染：请检查 $...$ 内括号与 LaTeX 语法是否完整',
+                    findLineNear(rm[0], hint) || hint, { fixType: fixType, snippet: rm[0] });
                 }
               }
             } catch (_) { /* TreeWalker 不可用时跳过 */ }
@@ -641,10 +1025,102 @@
         }
         listEl.innerHTML = list.map((d, i) => {
           const severe = d.type === 'parse' || d.type === 'unknown' || d.type === 'delimiter';
-          return '<button type="button" class="math-diag-item ' + (severe ? 'is-error' : 'is-warn') + '" data-diag-index="' + i + '">' +
+          const main = '<button type="button" class="math-diag-item ' + (severe ? 'is-error' : 'is-warn') + '" data-diag-index="' + i + '">' +
             '<span class="math-diag-line">' + (d.line ? 'L' + d.line : '·') + '</span>' +
             '<span class="math-diag-msg">' + esc(d.message) + '</span></button>';
+          const fix = d.fixType
+            ? '<button type="button" class="math-diag-fix" data-diag-fix="' + i + '" title="自动修复此问题">一键修复</button>'
+            : '';
+          return fix ? '<div class="math-diag-row">' + main + fix + '</div>' : main;
         }).join('');
+      },
+      // 自动修复公式诊断：替换相近命令 / 补参数括号 / 合并重复上下标 / 补齐缺失的 }
+      _applyMathDiagnosticFix(d) {
+        const cm = this.cm;
+        if (!d || !d.fixType || !cm) return false;
+        if (this.viewMode && this.viewMode !== 'edit' && typeof this.setViewMode === 'function') {
+          try { this.setViewMode('edit'); } catch (_) {}
+        }
+        const baseLine = d.line ? d.line - 1 : 0;
+        // 在提示行附近 ±4 行内寻找实际包含问题的行
+        let targetLine = Math.max(0, Math.min(cm.lastLine(), baseLine));
+        let text = cm.getLine(targetLine) || '';
+        const findNear = (pred) => {
+          for (let r = 0; r <= 4; r++) {
+            for (const cand of (r === 0 ? [targetLine] : [targetLine - r, targetLine + r])) {
+              if (cand < 0 || cand > cm.lastLine()) continue;
+              const t = cm.getLine(cand) || '';
+              if (pred(t)) return cand;
+            }
+          }
+          return -1;
+        };
+        const replaceLine = (ln, newText) => {
+          cm.replaceRange(newText, { line: ln, ch: 0 }, { line: ln, ch: (cm.getLine(ln) || '').length });
+          cm.setCursor({ line: ln, ch: Math.min(newText.length, newText.length) });
+          cm.focus();
+        };
+        let changed = false;
+        if (d.fixType === 'replace-command' && d.cmd && d.suggest) {
+          const ln = findNear((t) => t.includes(d.cmd));
+          if (ln !== -1) {
+            const t = cm.getLine(ln);
+            const nt = t.replace(d.cmd, d.suggest);
+            replaceLine(ln, nt);
+            changed = true;
+          }
+        } else if (d.fixType === 'wrap-sup' || d.fixType === 'wrap-sub') {
+          const re = d.fixType === 'wrap-sup' ? /\^([^{}\s\\])/ : /_([^{}\s\\])/;
+          const ln = findNear((t) => re.test(t));
+          if (ln !== -1) {
+            const t = cm.getLine(ln);
+            const m = re.exec(t);
+            const nt = t.slice(0, m.index) + (d.fixType === 'wrap-sup' ? '^' : '_') + '{' + m[1] + '}' + t.slice(m.index + m[0].length);
+            replaceLine(ln, nt);
+            changed = true;
+          }
+        } else if (d.fixType === 'merge-sup' || d.fixType === 'merge-sub') {
+          const re = d.fixType === 'merge-sup' ? /\^([^${}\s\^]+)\^([^${}\s\^]+)/ : /_([^${}\s_]+)_([^${}\s_]+)/;
+          const sym = d.fixType === 'merge-sup' ? '^' : '_';
+          const ln = findNear((t) => re.test(t));
+          if (ln !== -1) {
+            const t = cm.getLine(ln);
+            const nt = t.replace(re, (_, a, b) => sym + '{' + a + ',' + b + '}');
+            replaceLine(ln, nt);
+            changed = true;
+          }
+        } else if (d.fixType === 'balance-braces') {
+          const ln = findNear((t) => {
+            if (d.snippet) return t.includes(d.snippet.slice(0, Math.min(8, d.snippet.length)));
+            return t.includes('$') && (t.split('{').length - 1) > (t.split('}').length - 1);
+          });
+          if (ln !== -1) {
+            let t = cm.getLine(ln);
+            const open = t.split('{').length - 1;
+            const close = t.split('}').length - 1;
+            if (open > close) {
+              const need = open - close;
+              // 在最后一个 $ 前补齐缺失的右花括号；没有 $ 则补在行尾
+              const lastDollar = t.lastIndexOf('$');
+              const at = lastDollar >= 0 ? lastDollar : t.length;
+              // 若是 $$ 定界符，闭 $$ 起点要退两格
+              const pos = (lastDollar > 0 && t[lastDollar - 1] === '$') ? lastDollar - 1 : at;
+              replaceLine(ln, t.slice(0, pos) + '}'.repeat(need) + t.slice(pos));
+              changed = true;
+            }
+          }
+        }
+        if (!changed) return false;
+        const content = cm.getValue();
+        if (typeof this.updatePreview === 'function') {
+          try { Promise.resolve(this.updatePreview(true, content)).catch(() => {}); } catch (_) {}
+        }
+        if (this._mathDiagOpen) this._renderMathDiagnosticsPanel();
+        if (typeof this.setStatus === 'function') this.setStatus('已自动修复公式，请查看预览效果');
+        if (typeof this.showToast === 'function') {
+          try { this.showToast('已自动修复公式，请查看预览效果', 'success'); } catch (_) {}
+        }
+        return true;
       },
       openMathDiagnostics() {
         const panel = document.getElementById('math-diagnostics-panel');
@@ -680,6 +1156,10 @@
     expandTemplate,
     isInsideMathLine,
     buildLatexCompletions,
+    buildUserMacroCompletions,
+    computeContextCompletions,
+    suggestCommand,
+    explainParseError,
   };
   window.TMMathInput = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
