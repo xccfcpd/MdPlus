@@ -116,6 +116,22 @@
         }, 120);
         // activeTab.content 由 change 事件同步；预览 DOM 已就地更新，无需重渲染.
       },
+      // 行首前缀类插入（引用块 / 列表 / 标题）在光标位于其他块级结构或单行公式内时的
+      // 跳出目标位置：优先跳到最外层块闭合行之后，其次跳到单行公式闭定界符之后。
+      // 普通正文行返回 null，保持原位加前缀/切换标题的既有行为。
+      _linePrefixInsertTarget() {
+        const cm = this.cm;
+        if (!cm) return null;
+        const cursor = cm.getCursor();
+        const encl = (typeof this._enclosingBlockEndAt === 'function') ? this._enclosingBlockEndAt(cursor.line) : -1;
+        if (encl !== -1) {
+          const at = Math.min(encl, Math.max(0, cm.lineCount() - 1));
+          return { line: at, ch: (cm.getLine(at) || '').length };
+        }
+        const spanEnd = (typeof this._singleLineMathEndAt === 'function') ? this._singleLineMathEndAt(cursor.line, cursor.ch) : -1;
+        if (spanEnd !== -1) return { line: cursor.line, ch: spanEnd };
+        return null;
+      },
       insertLinePrefix(prefix, ordered = false) {
         const cm = this.cm;
         // 有选区（跨行 / 多选区）：对选区覆盖的每一行逐行加前缀，用 operation 包裹保证一次 undo 撤销整批
@@ -145,7 +161,19 @@
           cm.focus();
           return;
         }
-        // 无选区：原单行行为（含上一行非空时自动换行再加前缀）
+        // 无选区：若光标位于其他块级结构（代码块/$$/引用/列表/表格等）或单行公式内，
+        // 先跳到闭合位置之后，插入独立的新前缀行并补前后空行；普通正文行保持原位行为。
+        const _tgt = (typeof this._linePrefixInsertTarget === 'function') ? this._linePrefixInsertTarget() : null;
+        if (_tgt) {
+          const _line = cm.getLine(_tgt.line) || '';
+          const _breakBefore = (_tgt.line === 0 && _line.trim() === '') ? '' : '\n\n';
+          cm.replaceRange(_breakBefore + prefix + '\n\n', { line: _tgt.line, ch: _tgt.ch });
+          const _nlBefore = _breakBefore === '' ? 0 : 2;
+          cm.setCursor({ line: _tgt.line + _nlBefore, ch: prefix.length });
+          if (typeof this.setStatus === 'function') this.setStatus(this.t('blockInsertedOutsideFence'));
+          cm.focus();
+          return;
+        }
         const cursor = cm.getCursor();
         const line = cm.getLine(cursor.line);
         const prevLine = cursor.line > 0 ? cm.getLine(cursor.line - 1) : '';
@@ -194,7 +222,12 @@
           return;
         }
   
-        // 无选区：单行
+        // 无选区：若光标在其他块级结构（$$、围栏、列表、引用、表格等）内，
+        // 跳出该块并在其后新增独立标题行（不与原块拼接）
+        const _htgt = (typeof this._linePrefixInsertTarget === 'function') ? this._linePrefixInsertTarget() : null;
+        if (_htgt) { this.insertLinePrefix(prefix); return; }
+
+        // 无选区：单行（普通正文/已有标题原位替换或同级取消）
         const cursor = cm.getCursor();
         const line = cm.getLine(cursor.line);
         const m = line.match(HEADING_RE);

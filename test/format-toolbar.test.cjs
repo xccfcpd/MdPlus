@@ -272,6 +272,61 @@ test('format: 围栏未闭合（写到一半）时插入点退到文末，同样
   } finally { cleanup(w); }
 });
 
+test('format: 标题 / 引用块 / 列表 / 表格在块级结构内插入时跳出并补空行', async () => {
+  const { w, ed } = await makeEditor();
+  try {
+    // 1) 在 $$ 公式内插入 H2：原公式完整，闭合 $$ 后出现空行 + "## " 标题行
+    setContent(ed, '$$\nE = mc^2\n$$\n\n后续');
+    ed.cm.setCursor({ line: 1, ch: 3 });
+    ed.executeMenuAction('insert-h2');
+    let text = ed.cm.getValue();
+    assert.ok(text.startsWith('$$\nE = mc^2\n$$'), '原公式应完整: ' + JSON.stringify(text));
+    assert.ok(text.indexOf('## ') > text.indexOf('$$', 2) + 2, '标题应插在原公式之后');
+    assert.strictEqual(ed.cm.getLine(ed.cm.getCursor().line).startsWith('## '), true, '光标应在新标题行前缀后');
+
+    // 2) 在代码围栏内插入无序列表：原围栏完整，- 行在围栏外且有空行分隔
+    setContent(ed, '```js\nlet a = 1;\n```');
+    ed.cm.setCursor({ line: 1, ch: 3 });
+    ed.executeMenuAction('insert-ul');
+    text = ed.cm.getValue();
+    assert.ok(text.startsWith('```js\nlet a = 1;\n```\n\n- '), '列表应跳到围栏之后并留空行: ' + JSON.stringify(text));
+
+    // 3) 在引用块内插入有序列表：跳到引用块之后
+    setContent(ed, '> 引用一\n> 引用二');
+    ed.cm.setCursor({ line: 1, ch: 2 });
+    ed.executeMenuAction('insert-ol');
+    text = ed.cm.getValue();
+    assert.ok(text.startsWith('> 引用一\n> 引用二\n\n1. '), '有序列表应跳到引用之后: ' + JSON.stringify(text));
+
+    // 4) 在表格内插入引用块：跳到表格之后
+    setContent(ed, '| a | b |\n| --- | --- |\n| 1 | 2 |');
+    ed.cm.setCursor({ line: 2, ch: 2 });
+    ed.executeMenuAction('insert-quote');
+    text = ed.cm.getValue();
+    assert.ok(text.startsWith('| a | b |\n| --- | --- |\n| 1 | 2 |\n\n> '), '引用块应跳到表格之后: ' + JSON.stringify(text));
+
+    // 5) 单行 $$ 公式内插入标题：跳到闭 $$ 之后
+    setContent(ed, '$$x^2$$');
+    ed.cm.setCursor({ line: 0, ch: 4 });
+    ed.executeMenuAction('insert-h3');
+    text = ed.cm.getValue();
+    assert.ok(text.startsWith('$$x^2$$\n\n### '), '单行公式后应插入新标题: ' + JSON.stringify(text));
+
+    // 6) 表格（insertBlock 路径）在代码块内插入也应跳出
+    setContent(ed, '```\ncode\n```');
+    ed.cm.setCursor({ line: 1, ch: 2 });
+    ed.executeMenuAction('insert-table');
+    text = ed.cm.getValue();
+    assert.ok(text.startsWith('```\ncode\n```\n\n| 列1'), '表格应跳到代码块之后: ' + JSON.stringify(text));
+
+    // 7) 普通正文行保持原位行为
+    setContent(ed, '项目');
+    ed.cm.setCursor({ line: 0, ch: 0 });
+    ed.executeMenuAction('insert-ul');
+    assert.strictEqual(ed.cm.getValue(), '- 项目', '普通正文行仍原位加前缀');
+  } finally { cleanup(w); }
+});
+
 test('format: 单行 $$...$$ / \\[...\\] 公式内再次插入，不劈开原公式', async () => {
   const { w, ed } = await makeEditor();
   try {
