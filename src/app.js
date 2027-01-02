@@ -311,7 +311,11 @@ class MarkdownEditor {
       case 'insert-bold': this.wrapSelection('**', '**'); break;
       case 'insert-italic': this.wrapSelection('*', '*'); break;
       case 'insert-strikethrough': this.wrapSelection('~~', '~~'); break;
-      case 'insert-inline-code': this.wrapSelection('`', '`'); break;
+      case 'insert-inline-code':
+        if (this.cm && this.cm.somethingSelected()) this.wrapSelection('`', '`');
+        else if (typeof this.insertStandaloneTemplate === 'function') this.insertStandaloneTemplate('`$0`');
+        else this.wrapSelection('`', '`');
+        break;
       case 'insert-highlight': this.wrapSelection('==', '=='); break;
       case 'insert-superscript': this.wrapSelection('<sup>', '</sup>'); break;
       case 'insert-subscript': this.wrapSelection('<sub>', '</sub>'); break;

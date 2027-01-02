@@ -76,15 +76,15 @@ test('math input: Tab 片段展开与符号面板插入（withEditor）', async 
     // 面板插入：在数学环境外自动包 $...$，且光标在闭 $ 前
     ed.cm.setValue('');
     ed.insertMathPaletteItem({ tex: '\\alpha' });
-    assert.strictEqual(ed.cm.getValue(), '$\\alpha$');
+    assert.ok(ed.cm.getValue().startsWith('$\\alpha$\n\n'), '符号面板项应新增独立行并留空行: ' + JSON.stringify(ed.cm.getValue()));
     assert.strictEqual(ed.cm.getCursor().line, 0);
     assert.strictEqual(ed.cm.getCursor().ch, 7);
 
-    // 已处于 $...$ 内：只插命令本身
+    // 已在 $...$ 内点击符号面板项：也不破坏原公式，在其所在行之后新增独立行
     ed.cm.setValue('$x + $');
     ed.cm.setCursor({ line: 0, ch: 5 });
     ed.insertMathPaletteItem({ tex: '\\beta' });
-    assert.strictEqual(ed.cm.getValue(), '$x + \\beta$');
+    assert.strictEqual(ed.cm.getValue(), '$x + $\n\n$\\beta$\n\n');
 
     // 选中文字后点击模板：自动套入
     ed.cm.setValue('x');
@@ -151,7 +151,7 @@ test('math dialogs: 符号面板与化学结构模板面板分组渲染、点击
     const alphaBtn = Array.from(symBtns).find((b) => b.title === '\\alpha' || b.textContent === 'α');
     assert.ok(alphaBtn, '应有 α 按钮');
     alphaBtn.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
-    assert.strictEqual(ed.cm.getValue(), '$\\alpha$');
+    assert.ok(ed.cm.getValue().startsWith('$\\alpha$\n\n'), '符号面板项应新增独立行并留空行: ' + JSON.stringify(ed.cm.getValue()));
     // Esc 关闭面板
     w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     assert.strictEqual(symDlg.classList.contains('hidden'), true, 'Esc 应关闭符号面板');

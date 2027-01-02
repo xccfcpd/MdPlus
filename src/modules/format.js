@@ -222,16 +222,13 @@
           return;
         }
   
-        // 无选区：若光标在其他块级结构（$$、围栏、列表、引用、表格等）内，
-        // 跳出该块并在其后新增独立标题行（不与原块拼接）
-        const _htgt = (typeof this._linePrefixInsertTarget === 'function') ? this._linePrefixInsertTarget() : null;
-        if (_htgt) { this.insertLinePrefix(prefix); return; }
-
-        // 无选区：单行（普通正文/已有标题原位替换或同级取消）
+        // 无选区：若已经在某个标题行内（且不在其他块级结构内），执行原位层级切换/取消；
+        // 否则（普通正文行或处于 $$/围栏/引用/列表等块内）新增一条独立标题行，前后自动留空行。
         const cursor = cm.getCursor();
         const line = cm.getLine(cursor.line);
         const m = line.match(HEADING_RE);
-        if (m) {
+        const _htgt = (typeof this._linePrefixInsertTarget === 'function') ? this._linePrefixInsertTarget() : null;
+        if (!_htgt && m) {
           const newPrefix = m[1].length === level ? '' : prefix;
           const delta = newPrefix.length - m[0].length;
           cm.replaceRange(newPrefix, { line: cursor.line, ch: 0 }, { line: cursor.line, ch: m[0].length });
@@ -240,7 +237,10 @@
           cm.focus();
           return;
         }
-        // 无标题标记 → 沿用原有插入行为（含上一行非空时自动换行）
+        if (typeof this.insertStandaloneTemplate === 'function') {
+          this.insertStandaloneTemplate(prefix + '$0');
+          return;
+        }
         this.insertLinePrefix(prefix);
       },
       // 表格行内按 Enter 自动补充表格结构
@@ -623,9 +623,15 @@
         const needNewline = line.trim() !== '';
         const prefix = needNewline ? '\n\n' : '';
         const addedLines = needNewline ? 2 : 0;
-        // 块级插入结束后补一个空行，光标落在块下方的空行：
+        // 块级插入结束后补空行（若后方已有空行则不重复补），光标落在块下方空行：
         // 这样继续打字不会紧贴闭合围栏/$$ 破坏块，也能与已有后续正文自然分段。
-        this.cm.replaceRange(prefix + text + '\n\n', cursor);
+        let suffix = '\n\n';
+        const curLen = (this.cm.getLine(cursor.line) || '').length;
+        if (cursor.ch === curLen) {
+          const next1 = this.cm.getLine(cursor.line + 1);
+          if (next1 !== undefined && next1.trim() === '') suffix = '';
+        }
+        this.cm.replaceRange(prefix + text + suffix, cursor);
         if (cursorOffset !== undefined) {
           const before = text.substring(0, cursorOffset);
           const lastNewline = before.lastIndexOf('\n');

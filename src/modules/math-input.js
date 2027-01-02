@@ -661,41 +661,64 @@
         const cur = this.cm.getCursor();
         return isInsideMathLine(this.cm.getLine(cur.line) || '', cur.ch);
       },
-      // 块级公式模板插入：复用「块级结构外移 + 前后空行」规则，光标定位到 $0 / 第一对 {} 内
-      _insertBlockWithTemplate(template) {
+      // 独立元素插入（所有工具栏/面板/菜单的“新增一条”统一入口）：
+      // 1) _resolveBlockInsertCursor 先跳出任意块级结构或单行 $$ 公式；
+      // 2) 若当前行非空，插到该行行尾（绝不劈开原行/原公式），前后补空行；
+      // 3) 按 $0 / {} 定位光标到模板内部。
+      _insertStandaloneTemplate(template) {
         const cm = this.cm;
         if (!cm) return '';
-        const cursor = typeof this._resolveBlockInsertCursor === 'function'
+        const resolved = typeof this._resolveBlockInsertCursor === 'function'
           ? this._resolveBlockInsertCursor()
           : cm.getCursor();
-        const line = cm.getLine(cursor.line) || '';
-        const prefix = line.trim() !== '' ? '\n\n' : '';
+        const curLineText = cm.getLine(resolved.line) || '';
+        let pos;
+        let prefix;
+        if (curLineText.trim() !== '') {
+          pos = { line: resolved.line, ch: curLineText.length };
+          prefix = '\n\n';
+        } else {
+          pos = resolved;
+          const prev = resolved.line > 0 ? (cm.getLine(resolved.line - 1) || '') : '';
+          prefix = prev.trim() !== '' ? '\n' : '';
+        }
         const expanded = expandTemplate(template, '');
         const text = expanded.text;
-        cm.replaceRange(prefix + text + '\n\n', cursor);
+        // 后方若已有空行分隔，就不再重复补空行（避免连续 3~4 个空行）
+        let suffix = '\n\n';
+        const curLen = (cm.getLine(pos.line) || '').length;
+        if (pos.ch === curLen) {
+          const next1 = cm.getLine(pos.line + 1);
+          if (next1 !== undefined && next1.trim() === '') suffix = '';
+        }
+        cm.replaceRange(prefix + text + suffix, pos);
         const before = (prefix + text).slice(0, prefix.length + expanded.cursorOffset);
         const lines = before.split('\n');
-        const pos = lines.length === 1
-          ? { line: cursor.line, ch: lines[0].length }
-          : { line: cursor.line + lines.length - 1, ch: lines[lines.length - 1].length };
-        cm.setCursor(pos);
+        const caret = lines.length === 1
+          ? { line: pos.line, ch: lines[0].length }
+          : { line: pos.line + lines.length - 1, ch: lines[lines.length - 1].length };
+        cm.setCursor(caret);
         if (typeof cm.focus === 'function') cm.focus();
         return text;
       },
-      // 符号面板项插入：已处于数学环境内直接插原样；否则 inline 自动包 $...$，块级模板包 $$...$$
+      _insertBlockWithTemplate(template) { return this._insertStandaloneTemplate(template); },
+      insertStandaloneTemplate(template) { return this._insertStandaloneTemplate(template); },
+      // 符号面板项插入：有选区则按模板套住选区；无选区一律在现有块/公式之后新增独立行
       insertMathPaletteItem(item) {
         if (!this.cm || !item) return '';
         const tex = String(item.tex || '');
-        // 块级模板优先：即使光标已在数学环境内，也要先跳出闭合定界符再插入独立块
-        if (item.block || /\n/.test(tex)) {
-          return this._insertBlockWithTemplate('$$\n' + tex + '\n$$');
-        }
-        if (this._isCursorInMath()) {
-          return this._replaceWithTemplate(tex, undefined, undefined, true);
+        if (this.cm.somethingSelected()) {
+          if (item.block || /\n/.test(tex) || this._isCursorInMath()) {
+            return this._replaceWithTemplate(tex, undefined, undefined, true);
+          }
+          const hasMarker = tex.includes('$0');
+          return this._replaceWithTemplate('$' + tex + (hasMarker ? '' : '$0') + '$', undefined, undefined, true);
         }
         const hasMarker = tex.includes('$0');
-        const wrapped = '$' + tex + (hasMarker ? '' : '$0') + '$';
-        return this._replaceWithTemplate(wrapped, undefined, undefined, true);
+        if (item.block || /\n/.test(tex)) {
+          return this._insertStandaloneTemplate('$$\n' + tex + '\n$$');
+        }
+        return this._insertStandaloneTemplate('$' + tex + (hasMarker ? '' : '$0') + '$');
       },
       openMathSymbols() {
         const dlg = document.getElementById('math-symbol-dialog');

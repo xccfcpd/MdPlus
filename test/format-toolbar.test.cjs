@@ -46,7 +46,7 @@ test('format: 无选中 bold 插入占位并定位光标到中间', async () => 
   } finally { cleanup(w); }
 });
 
-test('format: 标题 H1-H6 在行首加 # 前缀', async () => {
+test('format: 标题 H1-H6 在独立新行插入并前后留空行（不拼接当前行）', async () => {
   const { w, ed } = await makeEditor();
   try {
     const map = [['insert-h1', '# '], ['insert-h2', '## '], ['insert-h3', '### '], ['insert-h4', '#### '], ['insert-h5', '##### '], ['insert-h6', '###### ']];
@@ -54,7 +54,8 @@ test('format: 标题 H1-H6 在行首加 # 前缀', async () => {
       setContent(ed, '标题');
       ed.cm.setCursor({ line: 0, ch: 0 });
       ed.executeMenuAction(action);
-      assert.strictEqual(ed.cm.getValue(), prefix + '标题', `${action} 应生成「${prefix}标题」`);
+      assert.strictEqual(ed.cm.getValue(), '标题\n\n' + prefix + '\n\n', `${action} 应新增独立标题行: ` + JSON.stringify(ed.cm.getValue()));
+      assert.ok(ed.cm.getLine(ed.cm.getCursor().line).startsWith(prefix), '光标应停在新标题前缀后');
     }
   } finally { cleanup(w); }
 });
@@ -269,6 +270,57 @@ test('format: 围栏未闭合（写到一半）时插入点退到文末，同样
     const second = text.indexOf('```mermaid', text.indexOf('```mermaid') + 3);
     assert.ok(second > text.indexOf('graph TD; A-->B;'),
       '未闭合围栏内插入应退到文末：' + JSON.stringify(text));
+  } finally { cleanup(w); }
+});
+
+test('format: 行内代码 / 公式菜单行内模板 / 符号面板项一律跳出旧块新增独立行', async () => {
+  const { w, ed } = await makeEditor();
+  try {
+    // 1) 行内代码（无选区）：在普通行与 $$ 公式内都新增独立行
+    setContent(ed, '正文');
+    ed.cm.setCursor({ line: 0, ch: 2 });
+    ed.executeMenuAction('insert-inline-code');
+    assert.strictEqual(ed.cm.getValue(), '正文\n\n``\n\n', '无选区行内代码应新增独立行并带成对反引号: ' + JSON.stringify(ed.cm.getValue()));
+    assert.strictEqual(ed.cm.getCursor().ch, 1, '光标应位于一对反引号之间');
+    setContent(ed, '$$E=mc^2$$');
+    ed.cm.setCursor({ line: 0, ch: 5 });
+    ed.executeMenuAction('insert-inline-code');
+    assert.ok(ed.cm.getValue().startsWith('$$E=mc^2$$\n\n``\n\n'), '单行公式后应新增独立行内代码: ' + JSON.stringify(ed.cm.getValue()));
+
+    // 2) 公式菜单下 分数/根式/上标/下标/求和积分/狄拉克符号
+    const inlineCases = [
+      ['insert-math-frac', '$\\frac{}{}$'],
+      ['insert-math-sqrt', '$\\sqrt{}$'],
+      ['insert-math-sup', '$x^{}$'],
+      ['insert-math-sub', '$x_{}$'],
+      ['insert-math-sum', '$\\sum_{}^{}$'],
+      ['insert-math-ket', '$\\ket{}$'],
+    ];
+    for (const [action, expected] of inlineCases) {
+      setContent(ed, '$$\nE = mc^2\n$$\n\n说明');
+      ed.cm.setCursor({ line: 1, ch: 4 });
+      ed.executeMenuAction(action);
+      const text = ed.cm.getValue();
+      assert.ok(text.startsWith('$$\nE = mc^2\n$$\n\n' + expected + '\n\n说明'),
+        action + ' 应跳出 $$ 块并新增独立行: ' + JSON.stringify(text));
+      // 单行公式内同样不能破坏原公式
+      setContent(ed, '$$a+b$$');
+      ed.cm.setCursor({ line: 0, ch: 4 });
+      ed.executeMenuAction(action);
+      assert.ok(ed.cm.getValue().startsWith('$$a+b$$\n\n' + expected + '\n\n'),
+        action + ' 单行 $$ 公式后应新增独立行: ' + JSON.stringify(ed.cm.getValue()));
+    }
+
+    // 3) 符号面板内联项与块级项都跳出旧公式
+    setContent(ed, '$$a+b$$');
+    ed.cm.setCursor({ line: 0, ch: 4 });
+    ed.insertMathPaletteItem({ tex: '\\alpha' });
+    assert.ok(ed.cm.getValue().startsWith('$$a+b$$\n\n$\\alpha$\n\n'), '符号面板内联项应跳出单行公式: ' + JSON.stringify(ed.cm.getValue()));
+    setContent(ed, '$$a+b$$');
+    ed.cm.setCursor({ line: 0, ch: 4 });
+    ed.insertMathPaletteItem({ tex: 'E=mc^2 \\label{eq:$0}', block: true });
+    assert.ok(ed.cm.getValue().startsWith('$$a+b$$\n\n$$\nE=mc^2 \\label{eq:}\n$$\n\n'),
+      '符号面板 $$ 块级项应跳出单行公式并自带成对 $$: ' + JSON.stringify(ed.cm.getValue()));
   } finally { cleanup(w); }
 });
 
