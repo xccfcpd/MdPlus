@@ -272,6 +272,21 @@ test('format: 围栏未闭合（写到一半）时插入点退到文末，同样
   } finally { cleanup(w); }
 });
 
+test('format: 光标在 $$ 公式块内 → 新块插到闭合 $$ 之后（不嵌套、不破坏公式）', async () => {
+  const { w, ed } = await makeEditor();
+  try {
+    setContent(ed, '$$\nE = mc^2\n$$\n\n后续正文');
+    ed.cm.setCursor({ line: 1, ch: 4 });
+    ed.executeMenuAction('insert-toc');
+    const text = ed.cm.getValue();
+    const closeDollar = text.indexOf('$$', text.indexOf('$$') + 2);
+    assert.ok(closeDollar > 0);
+    assert.ok(text.indexOf('[TOC]') > closeDollar, '新块应在闭合 $$ 之后: ' + JSON.stringify(text));
+    assert.ok(text.includes('后续正文'), '原正文应保留');
+    assert.strictEqual(text.split('$$').length - 1, 2, '仍应只有一对 $$，不能把新块嵌进公式内');
+  } finally { cleanup(w); }
+});
+
 test('format: 块插入后自动补空行，光标落在块下方空行（可直接继续输入）', async () => {
   const { w, ed } = await makeEditor();
   try {

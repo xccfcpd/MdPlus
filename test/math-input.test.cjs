@@ -98,6 +98,14 @@ test('math input: Tab 片段展开与符号面板插入（withEditor）', async 
     assert.ok(ed.cm.getValue().startsWith('$$\n\\begin{cases}'), '块级模板应包 $$');
     assert.ok(ed.cm.getValue().endsWith('\n$$\n\n'), '块级模板后应留一个空行: ' + JSON.stringify(ed.cm.getValue()));
     assert.strictEqual(ed.cm.getCursor().line, 2, '光标应落在分段函数模板的 $0 占位行（第 3 行）');
+    // 光标在 $$ 公式块内时，符号面板块级模板应跳到闭合 $$ 之后
+    ed.cm.setValue('$$\nE=mc^2\n$$');
+    ed.cm.setCursor({ line: 1, ch: 2 });
+    ed.insertMathPaletteItem({ tex: '\\begin{cases}\n$0 & \\\\\n & \n\\end{cases}', block: true });
+    const t = ed.cm.getValue();
+    const closeDollar = t.indexOf('$$', t.indexOf('$$') + 2);
+    assert.ok(t.indexOf('\\begin{cases}') > closeDollar, '分段函数应插在闭合 $$ 之后: ' + JSON.stringify(t));
+    assert.strictEqual(t.split('$$').length - 1, 4, '外层 $$ 仍应成对且新块自带一对 $$: ' + JSON.stringify(t));
   });
 });
 

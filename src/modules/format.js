@@ -31,7 +31,13 @@
         this.cm.focus();
       },
       insertImageBlock(text) {
-        const cursor = this.cm.getCursor();
+        // 图片也是块级内容：若光标在代码块/$$ 块内，先跳到闭合行之后
+        let cursor = this.cm.getCursor();
+        const blockEnd = typeof this._fenceBlockEndAt === 'function' ? this._fenceBlockEndAt(cursor.line) : -1;
+        if (blockEnd !== -1) {
+          const at = Math.min(blockEnd, Math.max(0, this.cm.lineCount() - 1));
+          cursor = { line: at, ch: (this.cm.getLine(at) || '').length };
+        }
         const line = this.cm.getLine(cursor.line);
         const afterText = line.slice(cursor.ch);
         const prevLine = cursor.line > 0 ? this.cm.getLine(cursor.line - 1) : '';
@@ -418,36 +424,51 @@
       // 扫描按 CommonMark 精简实现：
       //   · 围栏 ≤3 空格缩进、连续 ≥3 个同字符（` 或 ~）；反引号围栏的 info string 不得再含反引号；
       //   · 块**内**只认闭合行（内层 ``` 一律算内容）—— 这正是嵌套场景的语义。
+      // 推导光标所在「块级结构」的闭合行：同时覆盖围栏代码块（``` / ~~~）与 $$ 块级公式。
+      // 块级工具栏插入若落在这些结构内部，会把新块嵌进去（破坏 $$ / 围栏配对）；
+      // 调用方据此把插入点移到闭合行行尾。空行对 $$ 视为配对中断（与 guardMathBlocks 一致）。
       _fenceBlockEndAt(line) {
         const cm = this.cm;
         if (!cm || typeof cm.lineCount !== 'function' || typeof cm.getLine !== 'function') return -1;
         const count = cm.lineCount();
         if (count <= 0) return -1;
         const last = Math.min(Math.max(line, 0), count - 1);
-        let openCh = '';
-        let openLen = 0;
-        let closeRe = null;
+        let open = null; // {type:'fence', closeRe} | {type:'math'}
+        const isClose = (type, closeRe, text) => {
+          if (type === 'math') {
+            if (/^ {0,3}$/.test(text)) return 'blank';
+            return text.indexOf('$$') !== -1 ? 'close' : null;
+          }
+          return closeRe.test(text) ? 'close' : null;
+        };
         for (let i = 0; i <= last; i++) {
           const text = cm.getLine(i) || '';
-          if (!openCh) {
+          if (!open) {
             const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(text);
             if (m && !(m[1].charAt(0) === '`' && m[2].indexOf('`') !== -1)) {
-              openCh = m[1].charAt(0);
-              openLen = m[1].length;
-              closeRe = new RegExp('^ {0,3}' + (openCh === '`' ? '`' : '~') + '{' + openLen + ',}[ \\t]*$');
+              const ch = m[1].charAt(0);
+              const len = m[1].length;
+              open = { type: 'fence', closeRe: new RegExp('^ {0,3}' + (ch === '`' ? '`' : '~') + '{' + len + ',}[ \\t]*$') };
+            } else if (/^ {0,3}\$\$/.test(text)) {
+              // 单行 $$...$$ 视为已闭合；只有单个 $$ 开头才进入块级公式状态
+              const first = text.indexOf('$$');
+              if (text.indexOf('$$', first + 2) === -1) open = { type: 'math' };
             }
             continue;
           }
-          if (closeRe.test(text)) { openCh = ''; openLen = 0; closeRe = null; }
+          const r = isClose(open.type, open.closeRe, text);
+          if (r === 'close' || r === 'blank') open = null;
         }
-        if (!openCh) return -1;                       // 光标行不在任何围栏块内
+        if (!open) return -1;                         // 光标行不在任何块内
         for (let i = last + 1; i < count; i++) {      // 在块内 → 向后找闭合行
-          if (closeRe.test(cm.getLine(i) || '')) return i;
+          const r = isClose(open.type, open.closeRe, cm.getLine(i) || '');
+          if (r === 'close') return i;
+          if (r === 'blank') break;                   // $$ 遇空行配对中断：插到中断前一行之后
         }
-        return count - 1;                             // 围栏未闭合（写到一半）：插到文末，绝不嵌进去
+        return count - 1;                             // 未闭合（写到一半）：插到文末，绝不嵌进块内
       },
       insertBlock(text, cursorOffset) {
-        // 安全化：光标在围栏代码块内时，插入点改到该块闭合行行尾（见 _fenceBlockEndAt 的推导）。
+        // 安全化：光标在围栏代码块或 $$ 公式块内时，插入点改到该块闭合行行尾。
         // 只影响"工具栏块插入"，不影响手动打字；真正想在块内写内容时不受影响。
         let cursor = this.cm.getCursor();
         const fenceEnd = this._fenceBlockEndAt(cursor.line);
