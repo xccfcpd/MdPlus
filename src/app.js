@@ -312,8 +312,7 @@ class MarkdownEditor {
       case 'insert-italic': this.wrapSelection('*', '*'); break;
       case 'insert-strikethrough': this.wrapSelection('~~', '~~'); break;
       case 'insert-inline-code':
-        if (this.cm && this.cm.somethingSelected()) this.wrapSelection('`', '`');
-        else if (typeof this.insertStandaloneTemplate === 'function') this.insertStandaloneTemplate('`$0`');
+        if (typeof this.insertInlineCode === 'function') this.insertInlineCode();
         else this.wrapSelection('`', '`');
         break;
       case 'insert-highlight': this.wrapSelection('==', '=='); break;

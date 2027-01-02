@@ -703,14 +703,41 @@
       },
       _insertBlockWithTemplate(template) { return this._insertStandaloneTemplate(template); },
       insertStandaloneTemplate(template) { return this._insertStandaloneTemplate(template); },
-      // 符号面板项插入：有选区则按模板套住选区；无选区一律在现有块/公式之后新增独立行
+      // 行内代码：普通选区原位包裹；选区处于公式/块内或无选区时，新增独立行 ``（光标在中间）
+      insertInlineCode() {
+        const cm = this.cm;
+        if (!cm) return '';
+        if (cm.somethingSelected()) {
+          const target = typeof this._linePrefixInsertTarget === 'function' ? this._linePrefixInsertTarget() : null;
+          const from = cm.getCursor('from');
+          const to = cm.getCursor('to');
+          const sel = cm.getSelection();
+          const inMath = isInsideMathLine(cm.getLine(from.line) || '', from.ch) ||
+            isInsideMathLine(cm.getLine(to.line) || '', to.ch) || sel.indexOf('$') !== -1;
+          if (!target && !inMath) {
+            this.wrapSelection('`', '`');
+            return '`' + sel + '`';
+          }
+        }
+        return this._insertStandaloneTemplate('`$0`');
+      },
+      // 符号面板项插入：普通文本选区原位套模板；选区处于公式/块内或无选区时，
+      // 一律在现有块/公式之后新增独立行（绝不改写/破坏已有公式）
       insertMathPaletteItem(item) {
         if (!this.cm || !item) return '';
+        const cm = this.cm;
         const tex = String(item.tex || '');
-        if (this.cm.somethingSelected()) {
-          if (item.block || /\n/.test(tex) || this._isCursorInMath()) {
-            return this._replaceWithTemplate(tex, undefined, undefined, true);
-          }
+        let wrapSel = false;
+        if (cm.somethingSelected()) {
+          const target = typeof this._linePrefixInsertTarget === 'function' ? this._linePrefixInsertTarget() : null;
+          const from = cm.getCursor('from');
+          const to = cm.getCursor('to');
+          const sel = cm.getSelection();
+          const inMath = isInsideMathLine(cm.getLine(from.line) || '', from.ch) ||
+            isInsideMathLine(cm.getLine(to.line) || '', to.ch) || sel.indexOf('$') !== -1;
+          wrapSel = !target && !inMath && !item.block && !/\n/.test(tex);
+        }
+        if (wrapSel) {
           const hasMarker = tex.includes('$0');
           return this._replaceWithTemplate('$' + tex + (hasMarker ? '' : '$0') + '$', undefined, undefined, true);
         }

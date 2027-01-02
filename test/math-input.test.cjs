@@ -158,6 +158,28 @@ test('math dialogs: 符号面板与化学结构模板面板分组渲染、点击
   });
 });
 
+test('selection inside math: 行内代码/符号面板不得改写已有公式，应新增独立行', async () => {
+  await withEditor({ captureInitErr: true }, async (w, ed) => {
+    // 行内代码：选区位于 $...$ 内时不得在公式中插反引号
+    ed.cm.setValue('$x+y$');
+    ed.cm.setSelection({ line: 0, ch: 1 }, { line: 0, ch: 4 });
+    ed.insertInlineCode();
+    assert.strictEqual(ed.cm.getValue(), '$x+y$\n\n``\n\n', '公式内的选区不应被破坏: ' + JSON.stringify(ed.cm.getValue()));
+
+    // 普通文本选区仍原位包裹
+    ed.cm.setValue('hello world');
+    ed.cm.setSelection({ line: 0, ch: 0 }, { line: 0, ch: 5 });
+    ed.insertInlineCode();
+    assert.strictEqual(ed.cm.getValue(), '`hello` world');
+
+    // 符号面板：选区位于 $$...$$ 内时新增独立行，不改写原公式
+    ed.cm.setValue('$$a+b$$');
+    ed.cm.setSelection({ line: 0, ch: 2 }, { line: 0, ch: 5 });
+    ed.insertMathPaletteItem({ tex: '\\alpha' });
+    assert.strictEqual(ed.cm.getValue(), '$$a+b$$\n\n$\\alpha$\n\n', '公式内选区不应被破坏: ' + JSON.stringify(ed.cm.getValue()));
+  });
+});
+
 test('slash 命令目录新增公式符号面板与化学结构模板入口', async () => {
   await withEditor({ captureInitErr: true }, async (w, ed) => {
     const cmds = ed._buildSlashCommands();
