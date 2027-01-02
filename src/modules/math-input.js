@@ -387,11 +387,12 @@
       insertMathPaletteItem(item) {
         if (!this.cm || !item) return '';
         const tex = String(item.tex || '');
-        if (this._isCursorInMath()) {
-          return this._replaceWithTemplate(tex, undefined, undefined, true);
-        }
+        // 块级模板优先：即使光标已在数学环境内，也要先跳出闭合定界符再插入独立块
         if (item.block || /\n/.test(tex)) {
           return this._insertBlockWithTemplate('$$\n' + tex + '\n$$');
+        }
+        if (this._isCursorInMath()) {
+          return this._replaceWithTemplate(tex, undefined, undefined, true);
         }
         const hasMarker = tex.includes('$0');
         const wrapped = '$' + tex + (hasMarker ? '' : '$0') + '$';

@@ -272,6 +272,32 @@ test('format: 围栏未闭合（写到一半）时插入点退到文末，同样
   } finally { cleanup(w); }
 });
 
+test('format: 单行 $$...$$ / \\[...\\] 公式内再次插入，不劈开原公式', async () => {
+  const { w, ed } = await makeEditor();
+  try {
+    ed.settings.latexDelimiters = true;
+    const cases = [
+      ['整行 $$ 公式', '$$E = mc^2$$', 6, '$$E = mc^2$$'],
+      ['正文内 $$ 公式', '前文 $$E = mc^2$$ 后文', 10, '前文 $$E = mc^2$$'],
+      ['同行多个 $$ 公式', '$$a = 1$$ 与 $$b = 2$$', 17, '$$a = 1$$ 与 $$b = 2$$'],
+      ['单行 \\[\\] 公式', '\\[E = mc^2\\]', 6, '\\[E = mc^2\\]'],
+    ];
+    for (const [name, line, ch, keep] of cases) {
+      setContent(ed, line);
+      ed.cm.setCursor({ line: 0, ch: ch });
+      ed.executeMenuAction('insert-toc');
+      const text = ed.cm.getValue();
+      assert.ok(text.startsWith(keep), name + '：原单行公式必须完整保留: ' + JSON.stringify(text));
+      assert.ok(text.indexOf('[TOC]') > keep.length, name + '：新块应插在原公式之后并带分隔空行: ' + JSON.stringify(text));
+    }
+    // 图片块插入同样不能劈开单行公式
+    setContent(ed, '$$E = mc^2$$');
+    ed.cm.setCursor({ line: 0, ch: 6 });
+    ed.insertImageBlock('![a](a.png)');
+    assert.ok(ed.cm.getValue().startsWith('$$E = mc^2$$\n\n![a](a.png)'), '图片应插在单行公式之后: ' + JSON.stringify(ed.cm.getValue()));
+  } finally { cleanup(w); }
+});
+
 test('format: 所有块级结构的闭合行插入都能跳出，不嵌套（全量审计）', async () => {
   const { w, ed } = await makeEditor();
   try {

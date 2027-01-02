@@ -536,14 +536,49 @@
         for (const r of ranges) if (r.start <= cur && cur <= r.end && r.end > best) best = r.end;
         return best;
       },
+      // 单行 $$...$$ / \[...\] 公式：光标落在公式内部（开定界符之后、闭定界符之前）时，
+      // 返回闭定界符后的列号。否则插入会在同一行把公式劈成两半（前面一个 $$、后面一个 $$）。
+      _singleLineMathEndAt(line, ch) {
+        const cm = this.cm;
+        if (!cm || typeof cm.getLine !== 'function') return -1;
+        const text = cm.getLine(line) || '';
+        let i = 0;
+        while (i < text.length) {
+          if (text[i] === '\\' && text[i + 1] === '$') { i += 2; continue; }
+          if (this.settings && this.settings.latexDelimiters && text[i] === '\\' && text[i + 1] === '[') {
+            const close = text.indexOf('\\]', i + 2);
+            if (close !== -1) {
+              if (ch >= i + 2 && ch <= close + 1) return close + 2;
+              i = close + 2;
+              continue;
+            }
+          }
+          if (text[i] === '\\' && (text[i + 1] === ']' || text[i + 1] === '\\')) { i += 2; continue; }
+          if (text[i] === '$' && text[i + 1] === '$') {
+            const close = text.indexOf('$$', i + 2);
+            if (close === -1) { i += 2; continue; }
+            if (ch >= i + 2 && ch <= close + 1) return close + 2;
+            i = close + 2;
+            continue;
+          }
+          i++;
+        }
+        return -1;
+      },
       _fenceBlockEndAt(line) { return this._enclosingBlockEndAt(line); },
-      // 统一块级插入安全化：光标落在任意块级结构内时，将插入点移到最外层闭合行行尾
+      // 统一块级插入安全化：光标落在任意块级结构内或单行 $$ 公式内时，
+      // 将插入点移到该块闭合行行尾（或单行公式闭定界符之后）
       _resolveBlockInsertCursor() {
         let cursor = this.cm.getCursor();
         const end = this._enclosingBlockEndAt(cursor.line);
         if (end !== -1) {
           const at = Math.min(end, Math.max(0, this.cm.lineCount() - 1));
           cursor = { line: at, ch: (this.cm.getLine(at) || '').length };
+        } else {
+          const spanEnd = this._singleLineMathEndAt(cursor.line, cursor.ch);
+          if (spanEnd !== -1) cursor = { line: cursor.line, ch: spanEnd };
+        }
+        if (cursor.line !== this.cm.getCursor().line || cursor.ch !== this.cm.getCursor().ch) {
           if (typeof this.setStatus === 'function') this.setStatus(this.t('blockInsertedOutsideFence'));
         }
         return cursor;

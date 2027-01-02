@@ -106,6 +106,13 @@ test('math input: Tab 片段展开与符号面板插入（withEditor）', async 
     const closeDollar = t.indexOf('$$', t.indexOf('$$') + 2);
     assert.ok(t.indexOf('\\begin{cases}') > closeDollar, '分段函数应插在闭合 $$ 之后: ' + JSON.stringify(t));
     assert.strictEqual(t.split('$$').length - 1, 4, '外层 $$ 仍应成对且新块自带一对 $$: ' + JSON.stringify(t));
+
+    // 单行 $$...$$ 公式内插入符号面板块级模板：应跳到闭合 $$ 之后，不劈开原公式
+    ed.cm.setValue('$$a+b$$');
+    ed.cm.setCursor({ line: 0, ch: 4 });
+    ed.insertMathPaletteItem({ tex: '\\begin{cases}\n$0 & \\\\\n & \n\\end{cases}', block: true });
+    const s = ed.cm.getValue();
+    assert.ok(s.startsWith('$$a+b$$\n\n$$\n\\begin{cases}'), '单行公式应完整保留且新块在其后: ' + JSON.stringify(s));
   });
 });
 
