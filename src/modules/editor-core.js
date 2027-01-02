@@ -154,7 +154,7 @@
       //      连续输入 $$ 即可依次跳过两个闭合符；不会重复补全；
       //   4) 反斜杠转义（\$）、行内代码 / 围栏代码块内、公式内容中间 → 只插入单个 $，
       //      不破坏已有公式与代码；
-      //   5) 选中文本后输入 $ → 用 $...$ 包裹并保持选中。
+      //   5) 选中文本后输入 $ → 单行选区用 $...$ 包裹；跨行选区用块级 `$$\n...\n$$` 包裹（均保持选中内容）。
       // 围栏代码块判定：``` 或 ~~~ 起止（闭合行需同字符且长度不短于开启行、尾部仅空白）。
       _fenceInfoForDollar(line) {
         const m = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line || '');
@@ -289,6 +289,52 @@
         if (prev === '$') return { kind: 'insertSingle' }; // 紧接已有 $ 之后不再叠加成对
         return { kind: 'insertPair' };
       },
+      // 计算从 base 位置起插入 text 之后、text 末尾对应的位置（用于多行包裹后恢复选区）
+      _dollarPosAfterText(base, text) {
+        const nl = (text.match(/\n/g) || []).length;
+        if (!nl) return { line: base.line, ch: base.ch + text.length };
+        const last = text.lastIndexOf('\n');
+        return { line: base.line + nl, ch: text.length - last - 1 };
+      },
+      // 光标是否夹在空的 `$|$` 或 `$$|$$` 自动配对中间；返回左右应删除的 `$` 个数
+      _dollarEmptyPairAt(cm, pos) {
+        const line = cm.getLine(pos.line) || '';
+        const before = line.slice(0, pos.ch);
+        const after = line.slice(pos.ch);
+        const leftRun = (before.match(/\$+$/) || [''])[0].length;
+        const rightRun = (after.match(/^\$+/) || [''])[0].length;
+        if (!leftRun || !rightRun) return null;
+        const ctx = this._scanDollarContext(cm, pos);
+        if (!ctx.open || ctx.open.line !== pos.line || ctx.open.ch !== pos.ch) return null;
+        if (ctx.inInline && leftRun === 1 && rightRun === 1 &&
+            (pos.ch - 1 === 0 || line[pos.ch - 2] !== '$') &&
+            (pos.ch + 1 >= line.length || line[pos.ch + 1] !== '$')) {
+          return { left: 1, right: 1 };
+        }
+        if (ctx.inBlock && leftRun === 2 && rightRun === 2 &&
+            (pos.ch - 2 === 0 || line[pos.ch - 3] !== '$') &&
+            (pos.ch + 2 >= line.length || line[pos.ch + 2] !== '$')) {
+          return { left: 2, right: 2 };
+        }
+        return null;
+      },
+      // Backspace / Delete 在空的 $|$ 或 $$|$$ 中间时整体删除成对定界符；其余情况返回 Pass 交回默认行为
+      _handleDollarPairDelete(cm) {
+        if (!cm || cm.getOption('disableInput')) return CodeMirror.Pass;
+        const ranges = cm.listSelections();
+        if (!ranges || ranges.length !== 1 || !ranges[0].empty()) return CodeMirror.Pass;
+        const pos = ranges[0].head;
+        const pair = this._dollarEmptyPairAt(cm, pos);
+        if (!pair) return CodeMirror.Pass;
+        const start = { line: pos.line, ch: pos.ch - pair.left };
+        const end = { line: pos.line, ch: pos.ch + pair.right };
+        cm.operation(() => {
+          cm.replaceRange('', start, end, '+delete');
+          cm.setCursor(start);
+        });
+        this._dollarSkipGuard = null;
+        return true;
+      },
       _handleDollarChar(cm) {
         if (!cm || cm.getOption('disableInput')) return CodeMirror.Pass;
         const ranges = cm.listSelections();
@@ -308,10 +354,26 @@
           if (!range.empty()) {
             const sel = cm.getRange(from, to);
             const inverted = CodeMirror.cmpPos(range.anchor, range.head) > 0;
-            cm.replaceRange('$' + sel + '$', from, to, '+input');
-            const startPos = { line: from.line, ch: from.ch + 1 };
-            const endPos = { line: to.line, ch: to.ch + (from.line === to.line ? 1 : 0) };
-            cm.setSelection(inverted ? endPos : startPos, inverted ? startPos : endPos);
+            if (from.line === to.line) {
+              cm.replaceRange('$' + sel + '$', from, to, '+input');
+              const startPos = { line: from.line, ch: from.ch + 1 };
+              const endPos = { line: to.line, ch: to.ch + 1 };
+              cm.setSelection(inverted ? endPos : startPos, inverted ? startPos : endPos);
+              return;
+            }
+            // 跨行选区：包成块级公式 `$$\n...\n$$`；定界符必须独占一行，必要时在选区前/后补换行
+            const lineFrom = cm.getLine(from.line) || '';
+            const lineTo = cm.getLine(to.line) || '';
+            let inner = sel;
+            if (from.ch >= lineFrom.length) inner = inner.replace(/^\n/, '');
+            if (to.ch === 0 && inner.endsWith('\n')) inner = inner.slice(0, -1);
+            const beforeInner = (from.ch > 0 ? '\n' : '') + '$$\n';
+            const needTail = to.ch < lineTo.length;
+            const replacement = beforeInner + inner + '\n$$' + (needTail ? '\n' : '');
+            cm.replaceRange(replacement, from, to, '+input');
+            const innerStart = this._dollarPosAfterText(from, beforeInner);
+            const innerEnd = this._dollarPosAfterText(from, beforeInner + inner);
+            cm.setSelection(inverted ? innerEnd : innerStart, inverted ? innerStart : innerEnd);
             return;
           }
           const plan = this._planDollarCursor(cm, from);
@@ -350,6 +412,8 @@
           indentUnit: this.settings.tabSize,
           extraKeys: {
             "'$'": (cm) => this._handleDollarChar(cm),
+            'Backspace': (cm) => this._handleDollarPairDelete(cm),
+            'Delete': (cm) => this._handleDollarPairDelete(cm),
             'Enter': (cm) => this._handleTableEnter(cm),
             'Tab': (cm) => {
               if (cm.somethingSelected()) {

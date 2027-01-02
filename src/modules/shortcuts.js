@@ -714,6 +714,9 @@
         this.cm.setOption('extraKeys', {
           // 字符级 '$' 自动配对（$→$|$、$|$ 再按 $→$$|$$、闭合处跳过/代码与公式内不配对）
           "'$'": (cm) => this._handleDollarChar(cm),
+          // 空配对 $|$ / $$|$$ 中间按退格/删除时整体删掉成对定界符
+          'Backspace': (cm) => this._handleDollarPairDelete(cm),
+          'Delete': (cm) => this._handleDollarPairDelete(cm),
           'Enter': (cm) => this._handleTableEnter(cm),
           'Tab': (cm) => {
             if (cm.somethingSelected()) {
