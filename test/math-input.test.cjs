@@ -62,6 +62,15 @@ test('math input: Tab 片段展开与符号面板插入（withEditor）', async 
     assert.strictEqual(ed.cm.getCursor().line, 0);
     assert.strictEqual(ed.cm.getCursor().ch, 6);
 
+    // 真实 extraKeys Tab（applyShortcuts 整体重设 extraKeys 之后）也必须保留片段展开
+    ed.cm.setValue('\\frac');
+    ed.cm.setCursor({ line: 0, ch: 5 });
+    const tabKey = ed.cm.getOption('extraKeys')['Tab'];
+    assert.strictEqual(typeof tabKey, 'function');
+    tabKey(ed.cm);
+    assert.strictEqual(ed.cm.getValue(), '\\frac{}{}', 'applyShortcuts 后的 Tab 仍应展开 \\frac 片段');
+    assert.strictEqual(ed.cm.getCursor().ch, 6);
+
     // 非片段命令不处理，交回默认 Tab（缩进）
     ed.cm.setValue('\\alpha');
     ed.cm.setCursor({ line: 0, ch: 6 });

@@ -712,12 +712,17 @@
         const s = this.shortcuts;
         const LIST_LINE_RE = /^(\s*)(?:>[> ]*|[*+-]\s\[[xX ]\]\s|[*+-]\s|\d+[.)]\s)/;
         this.cm.setOption('extraKeys', {
+          // 字符级 '$' 自动配对（$→$|$、$|$ 再按 $→$$|$$、闭合处跳过/代码与公式内不配对）
+          "'$'": (cm) => this._handleDollarChar(cm),
           'Enter': (cm) => this._handleTableEnter(cm),
           'Tab': (cm) => {
             if (cm.somethingSelected()) {
               cm.indentSelection('add');
               return;
             }
+            // LaTeX 片段展开（\frac / \sqrt / \ce / \SI ... + Tab）：applyShortcuts 会整体重设 extraKeys，
+            // 因此这里必须与 initEditor 的 Tab 保持一致，否则真实应用里片段展开会被覆盖失效。
+            if (this._tryExpandLatexSnippet && this._tryExpandLatexSnippet(cm)) return;
             // 列表/引用行无选区：缩进整行形成子级（支持多级列表层级调整）
             const lineText = cm.getLine(cm.getCursor().line);
             if (LIST_LINE_RE.test(lineText)) {

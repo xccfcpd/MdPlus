@@ -146,6 +146,187 @@
           doc.extend = prevExtend;
         }
       },
+      // ---- '$' / '$$' 自动配对 ----
+      // 行为：
+      //   1) 输入 $ → 自动补成 $|$（光标居中）；
+      //   2) 紧接着再输入 $（光标位于空行内公式 $|$ 中间）→ 扩成块级 $$|$$；
+      //   3) 光标紧贴已有 $ 前（如 $x|$、$$x|$$、多行块闭合 $$ 前）→ 跳过 1 个 $，
+      //      连续输入 $$ 即可依次跳过两个闭合符；不会重复补全；
+      //   4) 反斜杠转义（\$）、行内代码 / 围栏代码块内、公式内容中间 → 只插入单个 $，
+      //      不破坏已有公式与代码；
+      //   5) 选中文本后输入 $ → 用 $...$ 包裹并保持选中。
+      // 围栏代码块判定：``` 或 ~~~ 起止（闭合行需同字符且长度不短于开启行、尾部仅空白）。
+      _fenceInfoForDollar(line) {
+        const m = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line || '');
+        if (!m) return null;
+        return { ch: m[1][0], len: m[1].length, rest: m[2] || '' };
+      },
+      // 当前行光标处是否位于行内代码 `...` 中（按等长反引号配对）
+      _isInlineCodeAt(line, ch) {
+        let i = 0;
+        while (i < line.length) {
+          if (line[i] !== '`') { i++; continue; }
+          let n = 1;
+          while (line[i + n] === '`') n++;
+          let j = i + n, close = -1;
+          while (j < line.length) {
+            if (line[j] === '`') {
+              let m = 1;
+              while (line[j + m] === '`') m++;
+              if (m === n) { close = j; break; }
+              j += m;
+            } else j++;
+          }
+          if (close === -1) return ch > i; // 未闭合：其后都算代码
+          if (ch > i && ch <= close) return true;
+          i = close + n;
+        }
+        return false;
+      },
+      // 把一行内的行内代码段替换为空格（等长），供公式定界符扫描忽略代码里的 $ 
+      _maskInlineCodeLine(line) {
+        const chars = (line || '').split('');
+        let i = 0;
+        while (i < chars.length) {
+          if (chars[i] !== '`') { i++; continue; }
+          let n = 1;
+          while (chars[i + n] === '`') n++;
+          let j = i + n, close = -1;
+          while (j < chars.length) {
+            if (chars[j] === '`') {
+              let m = 1;
+              while (chars[j + m] === '`') m++;
+              if (m === n) { close = j; break; }
+              j += m;
+            } else j++;
+          }
+          const end = close === -1 ? chars.length : close + n;
+          for (let k = i; k < end; k++) chars[k] = ' ';
+          if (close === -1) break;
+          i = end;
+        }
+        return chars.join('');
+      },
+      // 光标处是否处于代码上下文（围栏代码块 / 行内代码）
+      _isDollarInCode(cm, pos) {
+        const line = cm.getLine(pos.line) || '';
+        if (this._isInlineCodeAt(line, pos.ch)) return true;
+        let fence = null;
+        for (let ln = 0; ln <= pos.line; ln++) {
+          const raw = cm.getLine(ln) || '';
+          const fi = this._fenceInfoForDollar(raw);
+          if (fence) {
+            if (fi && fi.ch === fence.ch && fi.len >= fence.len && fi.rest.trim() === '') {
+              if (ln === pos.line) return true;
+              fence = null;
+            }
+            continue;
+          }
+          if (fi) {
+            if (ln === pos.line) return pos.ch >= fi.len;
+            fence = fi;
+          }
+        }
+        return !!fence;
+      },
+      // 扫描光标之前（忽略代码块/行内代码与转义）的 $ / $$ 定界符状态。
+      // 返回 { inBlock, inInline, open }，open 为当前开启定界符之后的位置（用于判断 $|$ 是否为空配对）。
+      _scanDollarContext(cm, pos) {
+        let block = false, inline = false, open = null, fence = null;
+        for (let ln = 0; ln <= pos.line; ln++) {
+          if (ln > 0 && inline) { inline = false; open = null; } // 行内 $...$ 不跨行
+          const raw = cm.getLine(ln) || '';
+          const fi = this._fenceInfoForDollar(raw);
+          if (fence) {
+            if (fi && fi.ch === fence.ch && fi.len >= fence.len && fi.rest.trim() === '') fence = null;
+            continue;
+          }
+          if (fi) { fence = fi; continue; }
+          const text = this._maskInlineCodeLine(raw);
+          const limit = ln === pos.line ? Math.min(pos.ch, text.length) : text.length;
+          for (let i = 0; i < limit; i++) {
+            if (text[i] === '\\') { i++; continue; }
+            if (text[i] !== '$') continue;
+            if (block) {
+              if (text[i + 1] === '$' && i + 1 < limit) { block = false; open = null; i++; }
+            } else if (inline) {
+              inline = false; open = null;
+            } else if (text[i + 1] === '$' && i + 1 < limit) {
+              block = true; inline = false; open = { line: ln, ch: i + 2 }; i++;
+            } else {
+              inline = true; block = false; open = { line: ln, ch: i + 1 };
+            }
+          }
+        }
+        return { inBlock: block, inInline: inline, open };
+      },
+      _planDollarCursor(cm, pos) {
+        const line = cm.getLine(pos.line) || '';
+        const before = line.slice(0, pos.ch);
+        const after = line.slice(pos.ch);
+        const bs = before.match(/\\+$/);
+        if (bs && bs[0].length % 2 === 1) return { kind: 'insertSingle' }; // 转义 \$ 只输入单个
+        if (this._isDollarInCode(cm, pos)) return { kind: 'insertSingle' };
+        const next = after[0] || '';
+        const prev = before[before.length - 1] || '';
+        if (next === '$') {
+          // 仅当光标恰在「空的行内配对」$|$ 中间时，再输入 $ 扩成块级 $$|$$
+          if (prev === '$') {
+            const ctx = this._scanDollarContext(cm, pos);
+            if (ctx.inInline && ctx.open && ctx.open.line === pos.line && ctx.open.ch === pos.ch) {
+              return { kind: 'expandBlock' };
+            }
+          }
+          const runNext = after.match(/^\$+/) ? after.match(/^\$+/)[0].length : 1;
+          if (runNext >= 2) {
+            const ctx2 = this._scanDollarContext(cm, pos);
+            if (ctx2.inBlock || ctx2.inInline || prev === '$') return { kind: 'skip', delta: 2 }; // 整个闭合 $$ 一次跳过
+          }
+          return { kind: 'skip', delta: 1 }; // 行内闭合 $ 跳过 1 个
+        }
+        const ctx = this._scanDollarContext(cm, pos);
+        if (ctx.inBlock || ctx.inInline) return { kind: 'insertSingle' }; // 公式内容中间不自动配对
+        if (prev === '$') return { kind: 'insertSingle' }; // 紧接已有 $ 之后不再叠加成对
+        return { kind: 'insertPair' };
+      },
+      _handleDollarChar(cm) {
+        if (!cm || cm.getOption('disableInput')) return CodeMirror.Pass;
+        const ranges = cm.listSelections();
+        if (!ranges || ranges.length !== 1) return CodeMirror.Pass;
+        const range = ranges[0];
+        const from = range.from();
+        const to = range.to();
+        // 跳到闭合 $/$$ 之后紧接着又按了一次 $（用户习惯连按 $$ 闭合）：视为同一次闭合手势，不再插入
+        const guard = this._dollarSkipGuard;
+        if (range.empty() && guard && Date.now() - guard.ts <= 600 &&
+            guard.line === from.line && guard.ch === from.ch) {
+          this._dollarSkipGuard = null;
+          return;
+        }
+        this._dollarSkipGuard = null;
+        cm.operation(() => {
+          if (!range.empty()) {
+            const sel = cm.getRange(from, to);
+            const inverted = CodeMirror.cmpPos(range.anchor, range.head) > 0;
+            cm.replaceRange('$' + sel + '$', from, to, '+input');
+            const startPos = { line: from.line, ch: from.ch + 1 };
+            const endPos = { line: to.line, ch: to.ch + (from.line === to.line ? 1 : 0) };
+            cm.setSelection(inverted ? endPos : startPos, inverted ? startPos : endPos);
+            return;
+          }
+          const plan = this._planDollarCursor(cm, from);
+          if (plan.kind === 'skip') {
+            const nextPos = { line: from.line, ch: from.ch + (plan.delta || 1) };
+            cm.setCursor(nextPos);
+            this._dollarSkipGuard = { line: nextPos.line, ch: nextPos.ch, ts: Date.now() };
+          } else if (plan.kind === 'insertSingle') {
+            cm.replaceRange('$', from, from, '+input');
+          } else if (plan.kind === 'insertPair' || plan.kind === 'expandBlock') {
+            cm.replaceRange('$$', from, from, '+input');
+            cm.setCursor({ line: from.line, ch: from.ch + 1 });
+          }
+        });
+      },
       initEditor() {
         // slash 命令面板状态
         this._slashOpen = false;
@@ -168,6 +349,7 @@
           autoCloseBrackets: true,
           indentUnit: this.settings.tabSize,
           extraKeys: {
+            "'$'": (cm) => this._handleDollarChar(cm),
             'Enter': (cm) => this._handleTableEnter(cm),
             'Tab': (cm) => {
               if (cm.somethingSelected()) {
