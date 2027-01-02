@@ -272,6 +272,35 @@ test('format: 围栏未闭合（写到一半）时插入点退到文末，同样
   } finally { cleanup(w); }
 });
 
+test('format: 所有块级结构的闭合行插入都能跳出，不嵌套（全量审计）', async () => {
+  const { w, ed } = await makeEditor();
+  try {
+    const cases = [
+      ['围栏代码块', '```js\nlet a = 1;\n```'],
+      ['$$ 公式块', '$$\nE = mc^2\n$$'],
+      ['\\[...\\] 公式块', '\\[\nE = mc^2\n\\]'],
+      ['引用块', '> 引用一\n> 引用二'],
+      ['callout 提示块', '> [!NOTE]\n> 提示内容'],
+      ['GFM 表格', '| a | b |\n| --- | --- |\n| 1 | 2 |'],
+      ['无序列表', '- 第一项\n- 第二项'],
+      ['任务列表', '- [ ] 未完\n- [x] 已完'],
+      ['Admonition', '!!! note "标题"\n    正文内容'],
+      ['HTML div 块', '<div>\n内容\n</div>'],
+      ['嵌套结构（引用内围栏）', '> ```js\n> let a = 1;\n> ```'],
+    ];
+    ed.settings.latexDelimiters = true;
+    for (const [name, block] of cases) {
+      setContent(ed, block + '\n\n后续正文');
+      ed.cm.setCursor({ line: 1, ch: 1 });
+      ed.executeMenuAction('insert-toc');
+      const text = ed.cm.getValue();
+      assert.ok(text.startsWith(block), name + '：原块内容必须原样保留: ' + JSON.stringify(text));
+      assert.ok(text.indexOf('[TOC]') > block.length, name + '：新块应插在块闭合行之后，不嵌进原块: ' + JSON.stringify(text));
+      assert.ok(text.includes('后续正文'), name + '：后续正文应保留');
+    }
+  } finally { cleanup(w); }
+});
+
 test('format: 光标在 $$ 公式块内 → 新块插到闭合 $$ 之后（不嵌套、不破坏公式）', async () => {
   const { w, ed } = await makeEditor();
   try {

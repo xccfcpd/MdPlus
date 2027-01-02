@@ -31,13 +31,8 @@
         this.cm.focus();
       },
       insertImageBlock(text) {
-        // 图片也是块级内容：若光标在代码块/$$ 块内，先跳到闭合行之后
-        let cursor = this.cm.getCursor();
-        const blockEnd = typeof this._fenceBlockEndAt === 'function' ? this._fenceBlockEndAt(cursor.line) : -1;
-        if (blockEnd !== -1) {
-          const at = Math.min(blockEnd, Math.max(0, this.cm.lineCount() - 1));
-          cursor = { line: at, ch: (this.cm.getLine(at) || '').length };
-        }
+        // 图片也是块级内容：若光标在任意块级结构内，先跳到最外层闭合行之后
+        let cursor = this._resolveBlockInsertCursor();
         const line = this.cm.getLine(cursor.line);
         const afterText = line.slice(cursor.ch);
         const prevLine = cursor.line > 0 ? this.cm.getLine(cursor.line - 1) : '';
@@ -424,59 +419,138 @@
       // 扫描按 CommonMark 精简实现：
       //   · 围栏 ≤3 空格缩进、连续 ≥3 个同字符（` 或 ~）；反引号围栏的 info string 不得再含反引号；
       //   · 块**内**只认闭合行（内层 ``` 一律算内容）—— 这正是嵌套场景的语义。
-      // 推导光标所在「块级结构」的闭合行：同时覆盖围栏代码块（``` / ~~~）与 $$ 块级公式。
-      // 块级工具栏插入若落在这些结构内部，会把新块嵌进去（破坏 $$ / 围栏配对）；
-      // 调用方据此把插入点移到闭合行行尾。空行对 $$ 视为配对中断（与 guardMathBlocks 一致）。
-      _fenceBlockEndAt(line) {
+      // 找出包含光标行的所有「块级结构」区间，并取最外层（end 最大）的闭合行。
+      // 覆盖：```/~~~ 围栏代码块、$$ 块级公式、\[...\] 块级公式（可选设置）、
+      // 引用块（含 callout > [!NOTE]）、GFM 表格、列表/任务列表、Admonition（!!!/???）、
+      // 简单 HTML 块（div/table/details/section/aside/figure/pre）。
+      // 块级工具栏插入若落在这些结构内部会破坏闭合配对，调用方据此把插入点移到最外层块之后。
+      _enclosingBlockEndAt(line) {
         const cm = this.cm;
         if (!cm || typeof cm.lineCount !== 'function' || typeof cm.getLine !== 'function') return -1;
         const count = cm.lineCount();
         if (count <= 0) return -1;
-        const last = Math.min(Math.max(line, 0), count - 1);
-        let open = null; // {type:'fence', closeRe} | {type:'math'}
-        const isClose = (type, closeRe, text) => {
-          if (type === 'math') {
-            if (/^ {0,3}$/.test(text)) return 'blank';
-            return text.indexOf('$$') !== -1 ? 'close' : null;
-          }
-          return closeRe.test(text) ? 'close' : null;
-        };
-        for (let i = 0; i <= last; i++) {
-          const text = cm.getLine(i) || '';
+        const cur = Math.min(Math.max(line, 0), count - 1);
+        const get = (i) => cm.getLine(i) || '';
+        const ranges = [];
+
+        // 1) 围栏代码块与 $$ / \[...\] 数学块（单遍状态机）
+        let open = null;
+        for (let i = 0; i < count; i++) {
+          const text = get(i);
           if (!open) {
-            const m = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(text);
-            if (m && !(m[1].charAt(0) === '`' && m[2].indexOf('`') !== -1)) {
-              const ch = m[1].charAt(0);
-              const len = m[1].length;
-              open = { type: 'fence', closeRe: new RegExp('^ {0,3}' + (ch === '`' ? '`' : '~') + '{' + len + ',}[ \\t]*$') };
+            const fm = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(text);
+            if (fm && !(fm[1].charAt(0) === '`' && fm[2].indexOf('`') !== -1)) {
+              const ch = fm[1].charAt(0);
+              const len = fm[1].length;
+              open = { type: 'fence', start: i, closeRe: new RegExp('^ {0,3}' + ch + '{' + len + ',}[ \\t]*$') };
             } else if (/^ {0,3}\$\$/.test(text)) {
-              // 单行 $$...$$ 视为已闭合；只有单个 $$ 开头才进入块级公式状态
               const first = text.indexOf('$$');
-              if (text.indexOf('$$', first + 2) === -1) open = { type: 'math' };
+              if (text.indexOf('$$', first + 2) === -1) open = { type: 'dollar', start: i };
+            } else if (this.settings && this.settings.latexDelimiters && /^ {0,3}\\\[\s*$/.test(text)) {
+              open = { type: 'bracket', start: i };
             }
             continue;
           }
-          const r = isClose(open.type, open.closeRe, text);
-          if (r === 'close' || r === 'blank') open = null;
+          let closedAt = -1;
+          if (open.type === 'fence') {
+            if (open.closeRe.test(text)) closedAt = i;
+          } else if (open.type === 'dollar') {
+            // 空行视为 $$ 配对中断（与 guardMathBlocks 一致）
+            if (/^ {0,3}$/.test(text)) { ranges.push({ start: open.start, end: i - 1 }); open = null; continue; }
+            if (text.indexOf('$$') !== -1) closedAt = i;
+          } else if (open.type === 'bracket') {
+            if (text.indexOf('\\]') !== -1) closedAt = i;
+          }
+          if (closedAt !== -1) { ranges.push({ start: open.start, end: closedAt }); open = null; }
         }
-        if (!open) return -1;                         // 光标行不在任何块内
-        for (let i = last + 1; i < count; i++) {      // 在块内 → 向后找闭合行
-          const r = isClose(open.type, open.closeRe, cm.getLine(i) || '');
-          if (r === 'close') return i;
-          if (r === 'blank') break;                   // $$ 遇空行配对中断：插到中断前一行之后
+        if (open) ranges.push({ start: open.start, end: count - 1 });
+
+        // 2) 连续引用块（含 callout > [!NOTE]）
+        let start = -1;
+        for (let i = 0; i <= count; i++) {
+          const isQuote = i < count && /^\s*>/.test(get(i));
+          if (isQuote && start === -1) start = i;
+          else if (!isQuote && start !== -1) { ranges.push({ start: start, end: i - 1 }); start = -1; }
         }
-        return count - 1;                             // 未闭合（写到一半）：插到文末，绝不嵌进块内
+
+        // 3) GFM 表格
+        start = -1;
+        for (let i = 0; i <= count; i++) {
+          const isRow = i < count && /^\s*\|/.test(get(i));
+          if (isRow && start === -1) start = i;
+          else if (!isRow && start !== -1) { ranges.push({ start: start, end: i - 1 }); start = -1; }
+        }
+
+        // 4) 列表 / 任务列表（含缩进延续行与空行连接的下一列表项）
+        start = -1;
+        let lastItem = -1;
+        const isListItem = (t) => /^\s*(?:[-*+]|\d+[.)])\s+/.test(t);
+        for (let i = 0; i <= count; i++) {
+          const t = i < count ? get(i) : '';
+          const isCont = /^\s{2,}\S/.test(t);
+          const isBlank = /^ {0,3}$/.test(t);
+          if (isListItem(t) || (start !== -1 && (isCont || (isBlank && i + 1 < count && isListItem(get(i + 1)))))) {
+            if (start === -1) start = i;
+            if (isListItem(t) || isCont) lastItem = i;
+          } else if (start !== -1) {
+            ranges.push({ start: start, end: lastItem });
+            start = -1; lastItem = -1;
+          }
+        }
+        if (start !== -1) ranges.push({ start: start, end: lastItem });
+
+        // 5) Admonition（!!! / ???）：标题行 + 缩进更深的正文
+        for (let i = 0; i < count; i++) {
+          const h = /^(\s*)(?:!{3}|\?{3})\s+\w+/.exec(get(i));
+          if (!h) continue;
+          const base = h[1].length;
+          let end = i;
+          for (let j = i + 1; j < count; j++) {
+            const t = get(j);
+            if (/^\s*$/.test(t)) continue;
+            if ((t.match(/^\s*/) || [''])[0].length > base) end = j;
+            else break;
+          }
+          ranges.push({ start: i, end: end });
+        }
+
+        // 6) 简单 HTML 块（div/table/details/section/aside/figure/pre）
+        const htmlOpen = /^ {0,3}<(div|table|details|section|aside|figure|pre)\b[^>]*>/i;
+        const htmlClose = /^ {0,3}<\/(div|table|details|section|aside|figure|pre)\s*>/i;
+        const stack = [];
+        for (let i = 0; i < count; i++) {
+          const t = get(i);
+          const om = htmlOpen.exec(t);
+          if (om) stack.push({ tag: om[1].toLowerCase(), start: i });
+          const cmTag = htmlClose.exec(t);
+          if (cmTag) {
+            const tag = cmTag[1].toLowerCase();
+            for (let k = stack.length - 1; k >= 0; k--) {
+              if (stack[k].tag === tag) { ranges.push({ start: stack[k].start, end: i }); stack.length = k; break; }
+            }
+          }
+        }
+        for (const s of stack) ranges.push({ start: s.start, end: count - 1 });
+
+        let best = -1;
+        for (const r of ranges) if (r.start <= cur && cur <= r.end && r.end > best) best = r.end;
+        return best;
       },
-      insertBlock(text, cursorOffset) {
-        // 安全化：光标在围栏代码块或 $$ 公式块内时，插入点改到该块闭合行行尾。
-        // 只影响"工具栏块插入"，不影响手动打字；真正想在块内写内容时不受影响。
+      _fenceBlockEndAt(line) { return this._enclosingBlockEndAt(line); },
+      // 统一块级插入安全化：光标落在任意块级结构内时，将插入点移到最外层闭合行行尾
+      _resolveBlockInsertCursor() {
         let cursor = this.cm.getCursor();
-        const fenceEnd = this._fenceBlockEndAt(cursor.line);
-        if (fenceEnd !== -1) {
-          const at = Math.min(fenceEnd, Math.max(0, this.cm.lineCount() - 1));
+        const end = this._enclosingBlockEndAt(cursor.line);
+        if (end !== -1) {
+          const at = Math.min(end, Math.max(0, this.cm.lineCount() - 1));
           cursor = { line: at, ch: (this.cm.getLine(at) || '').length };
           if (typeof this.setStatus === 'function') this.setStatus(this.t('blockInsertedOutsideFence'));
         }
+        return cursor;
+      },
+      insertBlock(text, cursorOffset) {
+        // 只影响"工具栏块插入"，不影响手动打字；真正想在块内写内容时不受影响。
+        let cursor = this._resolveBlockInsertCursor();
         const line = this.cm.getLine(cursor.line);
         const needNewline = line.trim() !== '';
         const prefix = needNewline ? '\n\n' : '';
